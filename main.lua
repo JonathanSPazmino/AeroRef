@@ -64,6 +64,7 @@ require("model.media.fuel")
 require("model.media.bleedAir")
 require("model.media.pressurization")
 require("model.media.oxygen")
+require("model.media.fireProtection")
 -- Global, not local: this file is at Lua's 200-top-level-local ceiling.
 ModelFluid = require("model.fluid")
 
@@ -1174,6 +1175,100 @@ local SCHEMATIC_CATALOG = {
         -- item was excluded from that icon convention.
         { label = "MODE SWITCH", abbrev = "MSWT", kind = "control", presets = { {"AUTO", "MANUAL"} }, gridSize = 2 },
     }},
+    -- Agent discharge into an engine nacelle/APU compartment is physically
+    -- the same gas-under-pressure topology OXYGEN's own crew supply is (a
+    -- DUCT system — see that system's own header comment) -- a bottle, its
+    -- distribution tubing, and the nozzle that actually releases the agent.
+    -- Detection/warning/test are a separate concern layered on top, same
+    -- deliberately-untagged "logic box, not a flow node" treatment
+    -- PRESSURIZATION's own CONTROLLER/MODE SWITCH already use (see either
+    -- entry's own comment) -- nothing current/fluid/air passes through a
+    -- detector, warning light, or test switch the way it does through a
+    -- bottle, manifold, or nozzle.
+    { system = "FIRE PROTECTION", pipeConnectors = "DUCT", items = {
+        -- The extinguishing-agent cylinder itself -- always "there" whenever
+        -- placed, same always-on-when-placed role OXYGEN SOURCE/BLEED AIR
+        -- SOURCE play in their own systems. No defaultProperties -- PRESSURE
+        -- already comes from the placement grid's own source TYPE/VALUE row
+        -- (same reasoning BATTERY's own comment, above in the ELECTRICAL
+        -- catalog, gives for VOLTAGE).
+        { label = "FIRE BOTTLE", abbrev = "FPBT", kind = "element", shapeType = "circle",
+          gridW = 3, gridH = 3, componentType = "source" },
+        -- The squib-operated discharge valve itself, same single-item
+        -- pattern as every other system's own SHUTOFF VALVE/BLEED VALVE --
+        -- ARMED/FIRED in place of CLOSED/OPEN since this valve is a one-shot
+        -- pyrotechnic fire, not a reusable on/off position, but it still
+        -- gates flow the identical way: closed (ARMED, agent held in the
+        -- bottle) until switched (FIRED, agent released downstream).
+        { label = "DISCHARGE VALVE", abbrev = "FPDV", kind = "control",
+          presets = { {"ARMED", "FIRED"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- design as every other system's own MANIFOLD above (see
+        -- HYDRAULIC's own entry for the full comment) -- one trunk duct
+        -- splitting into n outflow lines off a header spine (e.g. one
+        -- bottle feeding both engine nacelles).
+        { label = "MANIFOLD", abbrev = "FPMF", kind = "element", shapeType = "rect",
+          gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
+        -- Non-user-operated, one-way flow -- same role/geometry-derived
+        -- conduction direction as every other system's own CHECK VALVE above
+        -- (see HYDRAULIC's own entry for the full comment), e.g. isolating a
+        -- two-bottle cross-feed manifold so firing one bottle can't also
+        -- vent back out through the other's own discharge line.
+        { label = "CHECK VALVE", abbrev = "FPCV", kind = "element", shapeType = "diode",
+          gridW = 2, gridH = 2, componentType = "directionalGate", terminals = _CHECK_VALVE_TERMINALS },
+        -- The actual release point into the protected zone (engine nacelle,
+        -- APU compartment, cargo bay, ...), whatever it actually is. One
+        -- generic entry rather than a separate catalog row per zone, same
+        -- reasoning HYDRAULIC's own ACTUATOR entry gives: NAME is free text
+        -- regardless, so the pilot names this one ENG1/ENG2/APU/etc. right
+        -- there. suggestedName = "USER#_NOZ" is the same fill-in-the-blank
+        -- template OXYGEN OUTLET's own "USER#_OUT" is (see
+        -- gdsGui_schematic_armElementPlacement's own comment) -- overwrite
+        -- "USER#" with whatever this one actually is, leaving "_NOZ" in
+        -- place. No defaultProperties, same reasoning OXYGEN OUTLET's own
+        -- comment gives.
+        { label = "DISCHARGE NOZZLE", abbrev = "FPNZ", kind = "element", shapeType = "circle",
+          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_NOZ" },
+        -- The bottle's own thermal-relief blowout disc -- vents on its own
+        -- if the bottle overheats, same "just the vented end itself" role
+        -- FUEL's own RELIEF VALVE and PRESSURIZATION's own SAFETY VALVE play
+        -- (see either entry's own comment) -- componentType "sink", not
+        -- "gate": it isn't pilot-operated, so there's no switch position to
+        -- give it. NOT wired into any pressure/thermal-threshold model yet,
+        -- same deliberate scope limit those entries' own comments already
+        -- explain -- this is just the element.
+        { label = "THERMAL DISCHARGE INDICATOR", abbrev = "FPTD", kind = "element", shapeType = "circle",
+          gridW = 2, gridH = 2, componentType = "sink" },
+        -- A branch-mounted bottle-charge readout, not a through-flow point --
+        -- same role vocabulary/defaultProperties pattern OXYGEN's own
+        -- PRESSURE GAUGE gives (see that entry's own comment): modeled as a
+        -- dead-end "sink" tap, defaultProperties = {"PSI READING"} asked
+        -- right on the placement grid -- NOT a live sensed value, same
+        -- deliberate scope limit every other PRESSURE-flavored entry in this
+        -- file already explains.
+        { label = "PRESSURE GAUGE", abbrev = "FPGA", kind = "element", shapeType = "circle",
+          defaultProperties = {"PSI READING"}, gridW = 2, gridH = 2, componentType = "sink" },
+        -- Deliberately untagged: a heat/smoke sensing loop, not a flow node
+        -- -- nothing current/fluid/air passes THROUGH a detector the way it
+        -- does through a bottle, manifold, or nozzle, same reasoning
+        -- PRESSURIZATION's own CONTROLLER gives (see that entry's own
+        -- comment). defaultProperties = {"ZONE"} notes which protected zone
+        -- this particular loop covers (ENG1/ENG2/APU/...), same free-text
+        -- row CONTROLLER's own CABIN ALT/RATE are.
+        { label = "FIRE DETECTOR", abbrev = "FPDT", kind = "element", shapeType = "rect",
+          defaultProperties = {"ZONE"}, gridW = 3, gridH = 2 },
+        -- Deliberately untagged: an indicator lamp, not a connected/
+        -- disconnected flow state -- same reasoning PRESSURIZATION's own
+        -- MODE SWITCH gives (see that entry's own comment), and same reason
+        -- it's excluded from the shared _SWITCH_SPRITE_PATHS icon
+        -- convention -- no spritePaths/terminals of its own, so it falls
+        -- back to this library's plain default control look.
+        { label = "FIRE WARNING LIGHT", abbrev = "FPWL", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Deliberately untagged, same reasoning FIRE WARNING LIGHT just
+        -- above gives -- a system self-test button, not a flow node.
+        { label = "TEST SWITCH", abbrev = "FPTS", kind = "control", presets = { {"OFF", "TEST"} }, gridSize = 2 },
+    }},
 }
 
 -- Every system is locked to exactly one of these types for its whole
@@ -1906,6 +2001,8 @@ local SYSTEM_THUMBNAILS = {
                         pressedPath = "Sprites/systemThumb_pressurization_pressed.png" },
     OXYGEN     = { path = "Sprites/systemThumb_oxygen_released.png",
                    pressedPath = "Sprites/systemThumb_oxygen_pressed.png" },
+    ["FIRE PROTECTION"] = { path = "Sprites/systemThumb_fireProtection_released.png",
+                            pressedPath = "Sprites/systemThumb_fireProtection_pressed.png" },
 }
 
 -- Builds the manageGallery's item list from SCHEMATIC_CATALOG, not from
