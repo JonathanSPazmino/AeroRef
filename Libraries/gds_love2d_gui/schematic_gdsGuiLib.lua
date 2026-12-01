@@ -12864,6 +12864,14 @@ local _GALLERY_GAP_PX      = 12
 local _GALLERY_TILE_H_PX   = 110
 local _GALLERY_LABEL_H_PX  = 20
 local _GALLERY_TAP_SLOP_PX = 6
+-- How long a held (not-yet-moved) press on a tile takes to unlock drag-to-
+-- reorder mode, same "pendingLongPress" shape as the canvas's own
+-- _LONG_PRESS_SECONDS (gdsGui_schematic_update) but a longer hold, since
+-- picking a tile up visibly shuffles the whole grid rather than just
+-- selecting something — worth a more deliberate gesture. A field on a
+-- global table, not a "local" constant, for the same 200-local-ceiling
+-- reason _galleryLock/_galleryBadge below are globals rather than locals.
+_galleryReorder = { HOLD_SECONDS = 2.0 }
 
 local function _findGallery(galleryName)
     for _, g in ipairs(globApp.objects.schematicGalleries) do
@@ -12916,6 +12924,31 @@ function gdsGui_schematicGallery_create(name, page, x, y, anchorPoint, wFrac, hF
     gallery.pressedTileIndex = nil
     gallery.menu          = nil   -- generic modal list, same shape as the canvas's
     gallery.onSelect      = nil   -- global function name: called (galleryName, itemId) on tap
+    -- global function name: called (galleryName, orderedItemSystemTypes) once
+    -- a drag-to-reorder gesture (see below) releases — nil (the default)
+    -- means this gallery doesn't support reordering at all, so a long press
+    -- on one of its tiles never arms it (see gdsGui_schematicGallery_pressed).
+    gallery.onReorder     = nil
+    -- "pendingLongPress" | "rearrange" | nil — mirrors the canvas's own
+    -- canvas.dragKind "pendingLongPress" shape (gdsGui_schematic_pressed/
+    -- _update/_moved/_released): a held-not-yet-moved press starts as
+    -- "pendingLongPress", ticked by longPressElapsed in
+    -- gdsGui_schematicGallery_update, and promotes to "rearrange" once it
+    -- crosses _galleryReorder.HOLD_SECONDS, at which point the held tile
+    -- (rearrangeIndex into gallery.items) follows the same touch/mouse point
+    -- and live-swaps with whichever tile it's dragged over.
+    gallery.dragKind         = nil
+    gallery.longPressElapsed = 0
+    gallery.rearrangeIndex   = nil
+    -- Where inside its own tile the press grabbed it (so the dragged tile's
+    -- floater keeps that same offset from the pointer, instead of re-
+    -- centering on it the instant the hold unlocks) and the pointer's live
+    -- position, both set when "rearrange" is armed / updated — see
+    -- gdsGui_schematicGallery_update and _moved.
+    gallery.rearrangeGrabOffsetX = 0
+    gallery.rearrangeGrabOffsetY = 0
+    gallery.rearrangeDragX       = 0
+    gallery.rearrangeDragY       = 0
 
     gallery.original = { x = x, y = y, anchorPoint = anchorPoint, wFrac = wFrac, hFrac = hFrac }
     _calculateGalleryGeometry(gallery)
@@ -12936,6 +12969,17 @@ end
 function gdsGui_schematicGallery_setOnSelect(galleryName, callbackFuncName)
     local gallery = _findGallery(galleryName)
     if gallery then gallery.onSelect = callbackFuncName end
+end
+
+-- Opts this gallery into hold-to-rearrange (see gallery.dragKind's own
+-- comment in gdsGui_schematicGallery_create). callbackFuncName is called as
+-- (galleryName, orderedSystemTypes) — a list of item.systemType in the new
+-- tile order — once a drag-to-reorder gesture releases, so the app layer can
+-- persist it; the gallery's own in-memory gallery.items order already
+-- reflects the drag live, this is purely "now go save it."
+function gdsGui_schematicGallery_setOnReorder(galleryName, callbackFuncName)
+    local gallery = _findGallery(galleryName)
+    if gallery then gallery.onReorder = callbackFuncName end
 end
 
 -- confirmIndex: see gdsGui_schematic_openMenu's own comment — same optional
@@ -13252,6 +13296,12 @@ function gdsGui_schematicGallery_draw(pageName)
                 local tileOutlineColor = isLight and {0, 0, 0, 1} or {1, 1, 0, 1}
                 local labelColor = isLight and {0.05, 0.10, 0.40, 1} or {1, 1, 1, 1}
                 for i, item in ipairs(gallery.items) do
+                    -- Drawn separately, as a floater following the pointer,
+                    -- once this function's own loop below finishes — not
+                    -- here in its live (and, mid-drag, constantly changing)
+                    -- grid slot, or it'd look snapped into the grid instead
+                    -- of picked up.
+                    if gallery.dragKind == "rearrange" and i == gallery.rearrangeIndex then goto continueTile end
                     local tx, ty, tw, th = _galleryTileRect(gallery, i)
                     local isPressed = (i == gallery.pressedTileIndex)
                     if ty + th + _GALLERY_LABEL_H_PX >= gallery.y and ty <= gallery.y + gallery.h then
@@ -13292,7 +13342,39 @@ function gdsGui_schematicGallery_draw(pageName)
                             end
                         end
                     end
+                    ::continueTile::
                 end
+
+                if gallery.dragKind == "rearrange" and gallery.rearrangeIndex then
+                    -- The held tile itself, floating at the pointer (offset
+                    -- by however far off its own corner the press originally
+                    -- grabbed it — see gdsGui_schematicGallery_update) instead
+                    -- of snapped into a grid slot, plus a drop shadow and a
+                    -- brighter outline so it visibly reads as "picked up."
+                    local item = gallery.items[gallery.rearrangeIndex]
+                    local tx = gallery.rearrangeDragX - gallery.rearrangeGrabOffsetX
+                    local ty = gallery.rearrangeDragY - gallery.rearrangeGrabOffsetY
+                    local tw, th = gallery.tileW, gallery.tileH
+                    love.graphics.setColor(0, 0, 0, 0.35)
+                    love.graphics.rectangle("fill", tx + 4, ty + 6, tw, th)
+                    _drawGalleryTilePreview(item, tx, ty, tw, th, false,
+                        item.locked and _galleryLock.TILE_ALPHA or 1)
+                    love.graphics.setColor(1, 1, 0.3, 1)
+                    love.graphics.setLineWidth(2)
+                    love.graphics.rectangle("line", tx, ty, tw, th)
+                    love.graphics.setLineWidth(1)
+                    love.graphics.setColor(labelColor)
+                    love.graphics.printf(item.name or item.id, tx, ty + th + 2, tw, "center")
+                    if item.locked then _galleryLock.draw(tx, ty, tw, th, item.lockedLabel) end
+                end
+            end
+
+            if gallery.dragKind == "rearrange" then
+                love.graphics.setColor(0, 0, 0, 0.55)
+                love.graphics.rectangle("fill", gallery.x, gallery.y, gallery.w, 18)
+                love.graphics.setColor(1, 1, 1, 1)
+                love.graphics.printf("REARRANGING — DRAG, THEN RELEASE TO SET ORDER",
+                    gallery.x, gallery.y + 3, gallery.w, "center")
             end
 
             love.graphics.setColor(1, 1, 1, 1)
@@ -13332,6 +13414,12 @@ function gdsGui_schematicGallery_pressed(touchId, x, y)
         gallery.pressStartScrollY = gallery.scrollY
         gallery.moved             = false
         gallery.pressedTileIndex  = _galleryTileAt(gallery, x, y)
+        -- Only arms the long-press-to-rearrange timer when this gallery
+        -- actually opted in (gdsGui_schematicGallery_setOnReorder) AND the
+        -- press landed on an actual tile — holding empty gallery space does
+        -- nothing.
+        gallery.dragKind = (gallery.onReorder and gallery.pressedTileIndex) and "pendingLongPress" or nil
+        gallery.longPressElapsed = 0
 
         ::continue::
     end
@@ -13344,7 +13432,34 @@ function gdsGui_schematicGallery_moved(touchId, x, y)
         if gallery.menu then goto continue end
         if gallery.focusTouchId ~= touchId then goto continue end
 
+        if gallery.dragKind == "rearrange" then
+            -- Picked up — follow the pointer and live-swap with whatever
+            -- tile it's currently over, same "drag changes live state, a
+            -- separate release commits/fires the callback" shape the canvas
+            -- itself uses for element dragging. No scrolling while this is
+            -- active (see this function's own header comment elsewhere in
+            -- the file about scroll being directly position-driven) — the
+            -- grid doesn't scroll mid-drag in this first pass.
+            gallery.rearrangeDragX = x
+            gallery.rearrangeDragY = y
+            local overIndex = _galleryTileAt(gallery, x, y)
+            if overIndex and overIndex ~= gallery.rearrangeIndex then
+                local moving = table.remove(gallery.items, gallery.rearrangeIndex)
+                table.insert(gallery.items, overIndex, moving)
+                gallery.rearrangeIndex = overIndex
+            end
+            goto continue
+        end
+
+        local dx = x - gallery.pressStartX
         local dy = gallery.pressStartY - y
+        if gallery.dragKind == "pendingLongPress"
+            and (math.abs(dx) > _GALLERY_TAP_SLOP_PX or math.abs(dy) > _GALLERY_TAP_SLOP_PX) then
+            -- Wandered too far before the hold reached
+            -- _galleryReorder.HOLD_SECONDS — this is an ordinary scroll (or
+            -- just a sloppy tap), not a rearrange grab.
+            gallery.dragKind = nil
+        end
         if math.abs(dy) > _GALLERY_TAP_SLOP_PX then
             -- Past tap slop — this is a scroll, not a tap-and-hold on the
             -- tile; drop the pressed-sprite feedback same as a button would
@@ -13371,7 +13486,19 @@ function gdsGui_schematicGallery_released(touchId, x, y)
             goto continue
         end
         if gallery.focusTouchId == touchId then
-            if not gallery.moved then
+            if gallery.dragKind == "rearrange" then
+                -- Commit: gallery.items is already in its final order (every
+                -- swap happened live during _moved) — just hand the app
+                -- layer the systemTypes to persist. No onSelect fires for
+                -- this gesture; picking a tile up to reorder it isn't a tap.
+                if gallery.onReorder and _G[gallery.onReorder] then
+                    local orderedSystemTypes = {}
+                    for _, item in ipairs(gallery.items) do
+                        table.insert(orderedSystemTypes, item.systemType or item.id)
+                    end
+                    _G[gallery.onReorder](gallery.name, orderedSystemTypes)
+                end
+            elseif not gallery.moved then
                 local idx = _galleryTileAt(gallery, gallery.pressStartX, gallery.pressStartY)
                 local item = idx and gallery.items[idx]
                 if item and gallery.onSelect and _G[gallery.onSelect] then
@@ -13380,6 +13507,9 @@ function gdsGui_schematicGallery_released(touchId, x, y)
             end
             gallery.focusTouchId = nil
             gallery.pressedTileIndex = nil
+            gallery.dragKind = nil
+            gallery.rearrangeIndex = nil
+            gallery.longPressElapsed = 0
         end
         ::continue::
     end
@@ -13392,6 +13522,23 @@ function gdsGui_schematicGallery_update(dt)
     for _, gallery in ipairs(globApp.objects.schematicGalleries) do
         if gallery.page == activePageName then
             _pollMenuHoldToConfirm(gallery, dt)
+
+            if gallery.dragKind == "pendingLongPress" then
+                gallery.longPressElapsed = gallery.longPressElapsed + dt
+                if gallery.longPressElapsed >= _galleryReorder.HOLD_SECONDS then
+                    -- Held long enough — pick the tile up. Same "medium"
+                    -- haptic the canvas fires on its own analogous
+                    -- pendingLongPress -> unlock transition.
+                    gallery.dragKind = "rearrange"
+                    gallery.rearrangeIndex = gallery.pressedTileIndex
+                    local tx, ty = _galleryTileRect(gallery, gallery.rearrangeIndex)
+                    gallery.rearrangeGrabOffsetX = gallery.pressStartX - tx
+                    gallery.rearrangeGrabOffsetY = gallery.pressStartY - ty
+                    gallery.rearrangeDragX = gallery.pressStartX
+                    gallery.rearrangeDragY = gallery.pressStartY
+                    gdsGui_haptics_feedback("medium")
+                end
+            end
         end
     end
 end

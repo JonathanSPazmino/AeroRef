@@ -2400,6 +2400,38 @@ local SYSTEM_THUMBNAILS = {
 local function _systemGalleryItems(aircraft)
     local items = {}
     if not aircraft then return items end
+    -- SCHEMATIC_CATALOG, reordered per THIS aircraft's own drag-to-reorder
+    -- choices (aircraft.systemGalleryOrder — see
+    -- schematicSystemGalleryReordered; per-aircraft, not a global appSettings
+    -- field, so it travels with EXPORT AIRCRAFT/_exportAircraft like any
+    -- other aircraft field), falling back to the catalog's own listed order
+    -- for any systemType the user hasn't touched yet (including one added to
+    -- the catalog after their save was written). A stale saved systemType no
+    -- longer in the catalog is silently dropped rather than erroring.
+    -- Declared local to THIS function, not the file's top level, since
+    -- main.lua is at Lua's 200-local ceiling for its main chunk (a nested
+    -- function's own locals don't count against that).
+    local function orderedCatalogEntries()
+        local byType = {}
+        for _, catalogEntry in ipairs(SCHEMATIC_CATALOG) do
+            byType[catalogEntry.system] = catalogEntry
+        end
+        local ordered, seen = {}, {}
+        for _, systemType in ipairs(aircraft.systemGalleryOrder or {}) do
+            local entry = byType[systemType]
+            if entry and not seen[systemType] then
+                table.insert(ordered, entry)
+                seen[systemType] = true
+            end
+        end
+        for _, catalogEntry in ipairs(SCHEMATIC_CATALOG) do
+            if not seen[catalogEntry.system] then
+                table.insert(ordered, catalogEntry)
+                seen[catalogEntry.system] = true
+            end
+        end
+        return ordered
+    end
     local byType = {}
     -- A system missing systemType (a stray legacy record, or one caught
     -- mid-creation) is tolerated everywhere else this field is read (e.g.
@@ -2410,7 +2442,7 @@ local function _systemGalleryItems(aircraft)
     for _, sys in ipairs(aircraft.systems) do
         if sys.systemType then byType[sys.systemType] = sys end
     end
-    for _, catalogEntry in ipairs(SCHEMATIC_CATALOG) do
+    for _, catalogEntry in ipairs(orderedCatalogEntries()) do
         local sys = byType[catalogEntry.system]
         local item
         if sys then
@@ -2820,6 +2852,15 @@ local function _verifyAndRepairSchematicStore(store)
         if aircraft.bgAsu      == nil then aircraft.bgAsu      = true end
         if aircraft.bgGpu      == nil then aircraft.bgGpu      = true end
         if aircraft.bgFuel     == nil then aircraft.bgFuel     = true end
+        -- The systems gallery's own per-aircraft tile order (hold a tile 2+
+        -- seconds to drag-reorder it — see schematicSystemGalleryReordered/
+        -- _systemGalleryItems' own orderedCatalogEntries), a list of
+        -- systemType strings. Per-aircraft (not a global appSettings field)
+        -- so it travels with _exportAircraft/EXPORT AIRCRAFT like any other
+        -- aircraft field — table.show(aircraft, ...) serializes it with no
+        -- extra wiring needed. Empty means "just use SCHEMATIC_CATALOG's own
+        -- order."
+        aircraft.systemGalleryOrder = aircraft.systemGalleryOrder or {}
         _dedupeIds(aircraft.systems, "id", function(old, new)
             return "system id '" .. old .. "' was duplicated in aircraft '" .. (aircraft.name or aircraft.id) ..
                 "' — second instance renamed to '" .. new .. "'"
@@ -6880,6 +6921,112 @@ function schematicSystemActionChosen(galleryName, index, optionText)
     -- "CANCEL" (or tapping outside): no-op, _manageMenuSystemId is overwritten next time.
 end
 
+-- Fired once by gdsGui_schematicGallery_setOnReorder's own "manageGallery"
+-- wiring below when a hold-2-seconds-then-drag gesture releases (see
+-- schematic_gdsGuiLib.lua's gallery.dragKind "rearrange" handling) —
+-- orderedSystemTypes is the gallery's own tiles in their new order, already
+-- live in gallery.items; this just persists that choice onto the CURRENT
+-- aircraft (per-aircraft, not a global appSettings field — see
+-- _systemGalleryItems' own nested orderedCatalogEntries, which reads it
+-- back) so it survives the next gallery rebuild and travels with that
+-- aircraft's own EXPORT AIRCRAFT / _exportAircraft file.
+function schematicSystemGalleryReordered(galleryName, orderedSystemTypes)
+    local aircraft = _findCurrentAircraft()
+    if not aircraft then return end
+    aircraft.systemGalleryOrder = orderedSystemTypes
+    _saveSchematicStore()
+end
+
+-- End-to-end coverage for the hold-2-seconds-then-drag tile reorder gesture
+-- added above: a plain tap still selects (no regression), a held-and-dragged
+-- tile live-swaps gallery.items, and releasing persists the new order onto
+-- the CURRENT aircraft's own systemGalleryOrder (per-aircraft, not a global
+-- appSettings field — see schematicSystemGalleryReordered). Runs against the
+-- real "manageGallery" widget/page (temporarily fed throwaway items) and the
+-- first real aircraft in schematicStore.aircraft (temporarily made current),
+-- same "borrow the real object, restore it after" shape
+-- schematicGalleryEntitlementGateTest uses for appSettings, rather than
+-- standing up dedicated test fixtures for either.
+function schematicGalleryRearrangeTest()
+    local gallery
+    for _, g in ipairs(globApp.objects.schematicGalleries) do
+        if g.name == "manageGallery" then gallery = g end
+    end
+    local aircraft = schematicStore.aircraft[1]
+    if not gallery or not aircraft then return false, false, false, false end
+
+    local priorItems = gallery.items
+    local priorMenu = gallery.menu
+    local priorOrder = {}
+    for i, t in ipairs(aircraft.systemGalleryOrder) do priorOrder[i] = t end
+    local priorCurrentAircraftId = schematicStore.currentAircraftId
+    local priorPageIndex = globApp.currentPageIndex
+    local galleryPageIndex
+    for _, page in ipairs(pages) do
+        if page.name == gallery.page then galleryPageIndex = page.index end
+    end
+
+    gallery.menu = nil
+    schematicStore.currentAircraftId = aircraft.id
+    globApp.currentPageIndex = galleryPageIndex
+    gdsGui_schematicGallery_setItems("manageGallery", {
+        { id = "A", systemType = "A", name = "Alpha", elements = {}, wires = {} },
+        { id = "B", systemType = "B", name = "Bravo", elements = {}, wires = {} },
+        { id = "C", systemType = "C", name = "Charlie", elements = {}, wires = {} },
+        { id = "D", systemType = "D", name = "Delta", elements = {}, wires = {} },
+    })
+
+    -- gallery.x/y/w/h/tileW/tileH/columns are public fields on the widget;
+    -- the tile-gap size isn't, but it's recoverable from the same formula
+    -- _calculateGalleryGeometry used to derive tileW from it. Row 0 only
+    -- (both tiles swapped below are columns 1/2 of row 0), so the row term
+    -- of the real _galleryTileRect formula (which this deliberately doesn't
+    -- need to know) never comes into it.
+    local gap = (gallery.w - gallery.columns * gallery.tileW) / (gallery.columns + 1)
+    local function tileCenter(index)
+        local col = (index - 1) % gallery.columns
+        local tx = gallery.x + gap + col * (gallery.tileW + gap)
+        local ty = gallery.y + gap
+        return tx + gallery.tileW / 2, ty + gallery.tileH / 2
+    end
+    local x1, y1 = tileCenter(1)
+    local x2, y2 = tileCenter(2)
+
+    -- A plain tap (no hold) still selects, same as before this feature --
+    -- "A" isn't a real catalog type, so schematicSystemGallerySelected's own
+    -- not-a-catalog-type guard (`if not aircraft or not
+    -- _findCatalogEntryForType(systemId) then return end`) makes this a
+    -- harmless no-op, just enough to prove the ordinary tap path (not
+    -- rearrange) still runs it at all.
+    gdsGui_schematicGallery_pressed("unitTestTouch", x1, y1)
+    gdsGui_schematicGallery_released("unitTestTouch", x1, y1)
+    local plainTapDidNotRearrange = (aircraft.systemGalleryOrder[1] == priorOrder[1])
+        and gallery.dragKind == nil
+
+    -- Hold tile 1 past the threshold...
+    gdsGui_schematicGallery_pressed("unitTestTouch", x1, y1)
+    gdsGui_schematicGallery_update(_galleryReorder.HOLD_SECONDS + 0.1)
+    local enteredRearrangeMode = (gallery.dragKind == "rearrange" and gallery.rearrangeIndex == 1)
+
+    -- ...then drag it onto tile 2's slot...
+    gdsGui_schematicGallery_moved("unitTestTouch", x2, y2)
+    local liveSwapped = (gallery.items[1].systemType == "B" and gallery.items[2].systemType == "A")
+
+    -- ...and release to commit.
+    gdsGui_schematicGallery_released("unitTestTouch", x2, y2)
+    local persisted = (aircraft.systemGalleryOrder[1] == "B" and aircraft.systemGalleryOrder[2] == "A"
+        and aircraft.systemGalleryOrder[3] == "C" and aircraft.systemGalleryOrder[4] == "D")
+
+    gdsGui_schematicGallery_setItems("manageGallery", priorItems)
+    gallery.menu = priorMenu
+    aircraft.systemGalleryOrder = priorOrder
+    schematicStore.currentAircraftId = priorCurrentAircraftId
+    globApp.currentPageIndex = priorPageIndex
+    _saveSchematicStore()
+
+    return plainTapDidNotRearrange, enteredRearrangeMode, liveSwapped, persisted
+end
+
 local function _applyTheme(isDark)
     local t = isDark and _THEME_DARK or _THEME_LIGHT
     for i = 1, 4 do globApp.appColor[i] = t.app[i] end
@@ -8417,6 +8564,7 @@ function love.load()
     gdsGui_schematicGallery_create("manageGallery", "SchematicManageGallery", 0, schGalleryYFrac, "LT",
         1.0, schGalleryHFrac, 2, "NO SYSTEMS YET")
     gdsGui_schematicGallery_setOnSelect("manageGallery", "schematicSystemGallerySelected")
+    gdsGui_schematicGallery_setOnReorder("manageGallery", "schematicSystemGalleryReordered")
 
     ---------------------------------------------------------------------------
     -- AIRCRAFT GALLERY PAGE — scrollable grid of tiles, one per saved
@@ -14962,6 +15110,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicGallery_lockedTileGatesToPaywall",
         ["funcName"]={"schematicGalleryEntitlementGateTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={true, true, true, true}}
+
+    gdsGui_dev_testExecute {["id"]="schematicGallery_holdThenDragRearrangesAndPersists",
+        ["funcName"]={"schematicGalleryRearrangeTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={true, true, true, true}}
 
