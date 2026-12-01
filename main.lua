@@ -61,10 +61,14 @@ local ELECTRICAL_MEDIUM = require("model.media.electrical")
 -- own require("model.media.registry").get(systemType) to find them later.
 require("model.media.hydraulic")
 require("model.media.fuel")
-require("model.media.bleedAir")
+require("model.media.pneumatics")
 require("model.media.pressurization")
 require("model.media.oxygen")
 require("model.media.fireProtection")
+require("model.media.powerplant")
+require("model.media.iceRainProtection")
+require("model.media.flightControls")
+require("model.media.airConditioning")
 -- Global, not local: this file is at Lua's 200-top-level-local ceiling.
 ModelFluid = require("model.fluid")
 
@@ -713,7 +717,7 @@ end
 -- behaving like the old entry forever.
 local SCHEMATIC_CATALOG = {
     -- The app's one free-tier system (see TODO.md) -- listed first so it's
-    -- the gallery's own first impression. A gas DUCT system like BLEED AIR/
+    -- the gallery's own first impression. A gas DUCT system like PNEUMATICS/
     -- PRESSURIZATION, with its own medium (model/media/oxygen.lua).
     { system = "OXYGEN", pipeConnectors = "DUCT", items = {
         -- The bottle/generator itself -- always "there" whenever placed,
@@ -1080,7 +1084,7 @@ local SCHEMATIC_CATALOG = {
         { label = "ENGINE", abbrev = "ENGN", kind = "element", shapeType = "rect",
           defaultProperties = {"FUEL FLOW"}, gridW = 3, gridH = 2, componentType = "sink" },
     }},
-    { system = "BLEED AIR", pipeConnectors = "DUCT", items = {
+    { system = "PNEUMATICS", pipeConnectors = "DUCT", items = {
         -- The engine/APU's own bleed air supply — always "there" whenever
         -- the engine's running, same always-on-when-placed role as BATTERY/
         -- FUEL TANK above (this system has no separate switchable-source
@@ -1151,11 +1155,11 @@ local SCHEMATIC_CATALOG = {
     }},
     { system = "PRESSURIZATION", pipeConnectors = "DUCT", items = {
         -- The cabin's own pressurization air supply -- bled off the
-        -- engines/APU, the same physical air BLEED AIR's own BLEED AIR
+        -- engines/APU, the same physical air PNEUMATICS' own BLEED AIR
         -- SOURCE represents one system over, just given its own element
         -- here since a PRESSURIZATION system models the cabin side of
         -- that air, not the duct run feeding it from the engine (that's
-        -- BLEED AIR's own job). Always "there" whenever placed, same
+        -- PNEUMATICS' own job). Always "there" whenever placed, same
         -- always-on-when-placed role BLEED AIR SOURCE/BATTERY/FUEL TANK
         -- play in their own systems -- this system has no separate
         -- switchable source control. No defaultProperties -- PRESSURE
@@ -1297,6 +1301,321 @@ local SCHEMATIC_CATALOG = {
         -- above gives -- a system self-test button, not a flow node.
         { label = "TEST SWITCH", abbrev = "FPTS", kind = "control", presets = { {"OFF", "TEST"} }, gridSize = 2 },
     }},
+    -- The engine's own oil circuit -- a liquid PIPE system like HYDRAULIC/
+    -- FUEL (OIL TANK -> OIL PUMP -> OIL FILTER/OIL COOLER -> OIL MANIFOLD ->
+    -- ENGINE), carrying oil instead of hydraulic fluid/fuel (model/media/
+    -- powerplant.lua -- its own darker amber-brown and the slowest, longest-
+    -- dashed flow of the three liquid media, reading as the most viscous).
+    -- Plus a handful of start/ignition controls layered on top (STARTER/
+    -- IGNITION below) -- same "logic box, not a flow node" treatment
+    -- PRESSURIZATION's CONTROLLER/MODE SWITCH and FIRE PROTECTION's
+    -- detector/warning light/test switch already established: nothing
+    -- current/fluid passes THROUGH a start sequence, so forcing a source/
+    -- path/gate/sink role onto either would be wrong, not merely incomplete.
+    { system = "POWERPLANT", pipeConnectors = "PIPE", items = {
+        -- Same reshapable, wave-filled always-there source as FUEL TANK
+        -- above (see that entry's own comment) -- its own LEVEL/QUANTITY
+        -- rows come from _tankRows, not defaultProperties, for the same
+        -- reason FUEL TANK's own comment gives.
+        { label = "OIL TANK", abbrev = "PPTK", kind = "element", shapeType = "rect",
+          gridW = 3, gridH = 3, componentType = "source", reshapable = true },
+        -- Engine-driven oil pump: mirrors FUEL PUMP/HYDRAULIC's own PUMP
+        -- exactly (same case/impeller art, same spinning-overlay-means-
+        -- running affordance) -- a pilot-switchable source, not the always-
+        -- present OIL TANK itself. No defaultProperties -- PRESSURE already
+        -- comes from the placement grid's own source TYPE/VALUE row (same
+        -- reasoning BATTERY's own comment, above in the ELECTRICAL catalog,
+        -- gives for VOLTAGE).
+        { label = "OIL PUMP", abbrev = "PPPM", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _FLUID_PUMP_SPRITE_PATHS, overlaySpritePath = _FLUID_PUMP_OVERLAY_SPRITE_PATH,
+          gridSize = 2, componentType = "source", terminals = _FLUID_PUMP_TERMINALS },
+        -- New catalog concept (no other system has one yet): a static
+        -- in-line strainer, not user-operated and nothing to switch, so an
+        -- element rather than a control -- same "just carries whatever
+        -- reaches it" componentType "path" DUCT/MANIFOLD use, per model/
+        -- graph.lua's own node-role comment. No sprite of its own yet
+        -- (shapeType "rect" is a plain placeholder, same bare-geometry
+        -- treatment DUCT/BUS already get) -- a dedicated filter-element
+        -- symbol can replace this once real art exists.
+        { label = "OIL FILTER", abbrev = "PPFL", kind = "element", shapeType = "rect",
+          gridW = 3, gridH = 2, componentType = "path" },
+        -- Same new-concept, non-user-operated "path" treatment as OIL
+        -- FILTER just above -- a heat exchanger cooling oil before it
+        -- returns to OIL TANK/ENGINE, not a switchable item. Placeholder
+        -- rect geometry for the same reason OIL FILTER's own comment gives.
+        { label = "OIL COOLER", abbrev = "PPCL", kind = "element", shapeType = "rect",
+          gridW = 3, gridH = 2, componentType = "path" },
+        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- design as every other system's own MANIFOLD above (see
+        -- HYDRAULIC's own entry for the full comment) -- one trunk pipe
+        -- splitting into n outflow lines off a header spine (e.g. feeding
+        -- more than one engine's own oil galleries off a single supply).
+        { label = "OIL MANIFOLD", abbrev = "PPMF", kind = "element", shapeType = "rect",
+          gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
+        -- Non-user-operated, one-way flow -- same role/geometry-derived
+        -- conduction direction as every other system's own CHECK VALVE above
+        -- (see HYDRAULIC's own entry for the full comment), e.g. preventing
+        -- oil from draining back through OIL PUMP once it's shut down.
+        { label = "CHECK VALVE", abbrev = "PPCV", kind = "element", shapeType = "diode",
+          gridW = 2, gridH = 2, componentType = "directionalGate", terminals = _CHECK_VALVE_TERMINALS },
+        -- The pilot-operated shutoff itself, same single-item pattern as
+        -- HYDRAULIC/FUEL/PNEUMATICS' own SHUTOFF VALVE/FUEL SHUTOFF VALVE/
+        -- BLEED VALVE.
+        { label = "OIL SHUTOFF VALVE", abbrev = "PPSO", kind = "control",
+          presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- The consuming end itself -- oil is used up lubricating/cooling the
+        -- engine's own bearings and galleries and never returns to this
+        -- circuit the same way, same "consuming end" role FUEL's own ENGINE
+        -- plays one system over, componentType "sink" either way. shapeType
+        -- "rect" reuses FUEL's own ENGINE look rather than inventing new art.
+        -- defaultProperties = {"OIL PRESSURE REQUIREMENT"} asks for this
+        -- engine's own minimum operating oil pressure right on the placement
+        -- grid, same free-text row ACTUATOR's own "PSI REQUIREMENT" already
+        -- is -- NOT yet wired into any pressure-threshold model, same
+        -- deliberate scope limit RELIEF VALVE/SAFETY VALVE's own comments
+        -- already explain for their own systems.
+        { label = "ENGINE", abbrev = "PPEN", kind = "element", shapeType = "rect",
+          defaultProperties = {"OIL PRESSURE REQUIREMENT"}, gridW = 3, gridH = 2, componentType = "sink" },
+        -- Deliberately untagged, same reasoning this system's own header
+        -- comment gives -- the engine-start sequence itself, not a flow
+        -- node: nothing current/fluid passes THROUGH a starter motor's own
+        -- ON/OFF the way it does through a pump or valve. No spritePaths/
+        -- terminals of its own, so it falls back to this library's plain
+        -- default control look, same as PRESSURIZATION's own MODE SWITCH.
+        { label = "STARTER", abbrev = "PPST", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Deliberately untagged, same reasoning STARTER just above gives --
+        -- the ignition system's own ON/OFF, not a flow node.
+        { label = "IGNITION", abbrev = "PPIG", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+    }},
+    -- Wing/engine anti-ice bleed-air ducting -- a gas DUCT system like
+    -- PNEUMATICS/PRESSURIZATION/OXYGEN/FIRE PROTECTION (model/media/
+    -- iceRainProtection.lua -- its own pale icy blue-white, between
+    -- PNEUMATICS' own energetic sweep and PRESSURIZATION's slower trickle).
+    -- Plus a handful of electric-heat controls layered on top (PITOT HEAT/
+    -- WINDSHIELD HEAT/ICE DETECTOR/ICE WARNING LIGHT below) -- same
+    -- "logic box, not a flow node" treatment PRESSURIZATION's CONTROLLER/
+    -- MODE SWITCH and FIRE PROTECTION's detector/warning light already
+    -- established: a heated pitot tube or windshield panel is a separate
+    -- electrically-heated element, not something bleed air passes THROUGH,
+    -- so forcing a source/path/gate/sink role onto any of them would be
+    -- wrong, not merely incomplete.
+    { system = "ICE AND RAIN PROTECTION", pipeConnectors = "DUCT", items = {
+        -- The wing's own anti-ice shutoff, same single-item pattern as
+        -- every other system's own SHUTOFF VALVE/BLEED VALVE.
+        { label = "ANTI-ICE VALVE", abbrev = "IRAV", kind = "control",
+          presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- A second, separate shutoff for the engine cowl/inlet's own
+        -- anti-ice tap -- real airframes gate wing and engine anti-ice
+        -- independently (an engine can run cowl anti-ice through an icing
+        -- encounter with the wings left off, and vice versa), so this is
+        -- its own control rather than ANTI-ICE VALVE doing double duty.
+        { label = "ENGINE ANTI-ICE VALVE", abbrev = "IREV", kind = "control",
+          presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- No defaultProperties — PRESSURE is sensed, not authored (same
+        -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
+        -- gives).
+        { label = "DUCT", abbrev = "IRDC", kind = "element", shapeType = "rect",
+          gridW = 4, gridH = 2, componentType = "path" },
+        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- design as every other system's own MANIFOLD above (see
+        -- HYDRAULIC's own entry for the full comment) -- one trunk duct
+        -- splitting into n outflow lines off a header spine (e.g. feeding
+        -- both wing leading edges off a single bleed tap).
+        { label = "MANIFOLD", abbrev = "IRMF", kind = "element", shapeType = "rect",
+          gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
+        -- Non-user-operated, one-way flow -- same role/geometry-derived
+        -- conduction direction as every other system's own CHECK VALVE above
+        -- (see HYDRAULIC's own entry for the full comment), e.g. isolating
+        -- the wing anti-ice manifold from the engine anti-ice tap so one
+        -- valve closing can't pull bleed air backward through the other.
+        { label = "CHECK VALVE", abbrev = "IRCV", kind = "element", shapeType = "diode",
+          gridW = 2, gridH = 2, componentType = "directionalGate", terminals = _CHECK_VALVE_TERMINALS },
+        -- The consuming end — a wing leading edge, tail, or engine inlet's
+        -- own anti-ice piccolo tube, whatever it actually is. One generic
+        -- entry rather than a separate catalog row per location, same
+        -- reasoning OXYGEN OUTLET/BLEED AIR OUTLET's own comments give.
+        -- suggestedName = "USER#_OUT" is the identical fill-in-the-blank
+        -- template those two already use.
+        { label = "ANTI-ICE OUTLET", abbrev = "IROU", kind = "element", shapeType = "circle",
+          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+        -- Deliberately untagged, same reasoning this system's own header
+        -- comment gives -- an ice-sensing probe, not a flow node: nothing
+        -- bleed air passes THROUGH a detector the way it does through a
+        -- valve, duct, or manifold, same reasoning FIRE DETECTOR's own
+        -- comment gives one system over. defaultProperties = {"ZONE"} notes
+        -- which surface this particular probe covers (WING/TAIL/ENGINE/...),
+        -- same free-text row FIRE DETECTOR's own ZONE already is.
+        { label = "ICE DETECTOR", abbrev = "IRID", kind = "element", shapeType = "rect",
+          defaultProperties = {"ZONE"}, gridW = 3, gridH = 2 },
+        -- Deliberately untagged, same reasoning ICE DETECTOR just above
+        -- gives -- an electrically-heated pitot tube, not a bleed-air flow
+        -- node: current, not duct air, is what actually heats this one. No
+        -- spritePaths/terminals of its own, so it falls back to this
+        -- library's plain default control look, same as PRESSURIZATION's
+        -- own MODE SWITCH.
+        { label = "PITOT HEAT", abbrev = "IRPH", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Same electrically-heated, deliberately untagged treatment PITOT
+        -- HEAT just above gives -- a heated windshield panel, not a
+        -- bleed-air flow node.
+        { label = "WINDSHIELD HEAT", abbrev = "IRWH", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Deliberately untagged, same reasoning FIRE WARNING LIGHT's own
+        -- comment gives one system over -- an indicator lamp, not a
+        -- connected/disconnected flow state, lit by ICE DETECTOR sensing
+        -- ice, not by anything passing through it.
+        { label = "ICE WARNING LIGHT", abbrev = "IRWL", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+    }},
+    -- The yoke-to-surface command chain -- a plain WIRE network like
+    -- ELECTRICAL (no pipeConnectors below), not a PIPE/DUCT carrying a
+    -- fluid/gas: a control column's own input, a cable run, and a servo's
+    -- own output are all the same "FORCE" magnitude (model/media/
+    -- flightControls.lua), not a voltage or a pressure. source = a pilot's
+    -- own manual input or an autopilot/trim's own powered one, path = the
+    -- cable/linkage run between them, gate = a lock/disconnect, sink = the
+    -- surface actually being driven -- the same source/path/gate/sink
+    -- vocabulary every other system already uses, just read as mechanical
+    -- linkage instead of current/fluid/air.
+    { system = "FLIGHT CONTROLS", items = {
+        -- The pilot's own primary input -- always "there" whenever placed,
+        -- same always-on-when-placed role BATTERY/FUEL TANK play in their
+        -- own systems (this system has no separate switchable-source
+        -- control for manual input; the column itself IS the source). No
+        -- defaultProperties — FORCE already comes from the placement grid's
+        -- own source TYPE/VALUE row (same reasoning BATTERY's own comment,
+        -- above in the ELECTRICAL catalog, gives for VOLTAGE).
+        { label = "CONTROL COLUMN", abbrev = "FCCC", kind = "element", shapeType = "rect",
+          gridW = 2, gridH = 3, componentType = "source" },
+        -- An alternate, pilot-switchable input: mirrors GENERATOR/PUMP's own
+        -- split from BATTERY/ACCUMULATOR exactly -- CONTROL COLUMN above is
+        -- the always-present manual source, this is the powered one that
+        -- can be engaged/disengaged on top of it.
+        { label = "AUTOPILOT SERVO", abbrev = "FCAP", kind = "control", presets = { {"OFF", "ON"} },
+          gridSize = 2, componentType = "source" },
+        -- Same powered, switchable source role AUTOPILOT SERVO just above
+        -- plays, its own separate control since a real airframe engages
+        -- trim and autopilot independently (trim can run with the autopilot
+        -- off, and vice versa).
+        { label = "TRIM ACTUATOR", abbrev = "FCTA", kind = "control", presets = { {"OFF", "ON"} },
+          gridSize = 2, componentType = "source" },
+        -- No defaultProperties — FORCE is sensed, not authored (same
+        -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
+        -- gives). The cable/pushrod/linkage run itself -- same plain
+        -- through-node role BUS plays one system over.
+        { label = "CABLE RUN", abbrev = "FCCR", kind = "element", shapeType = "rect",
+          gridW = 4, gridH = 2, componentType = "path" },
+        -- Ground gust lock -- same single-item pattern as every other
+        -- system's own SHUTOFF VALVE/SWITCH: the lock itself IS the
+        -- control, CLOSED meaning locked (surfaces held, command chain
+        -- open) same as every other gate's own CLOSED/OPEN convention.
+        { label = "CONTROL LOCK", abbrev = "FCCL", kind = "control", presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- The pilot's own manual override -- disengages AUTOPILOT SERVO/
+        -- TRIM ACTUATOR from the command chain, same CLOSED/OPEN gate role
+        -- CONTROL LOCK plays just above, just downstream of the powered
+        -- sources instead of upstream of the whole chain.
+        { label = "DISCONNECT SWITCH", abbrev = "FCDS", kind = "control", presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- Deliberately untagged: an artificial-feel computer, not a flow
+        -- node -- same "logic box" reasoning PRESSURIZATION's own
+        -- CONTROLLER gives one system over (nothing current/fluid/force
+        -- passes THROUGH a feel computer the way it does through a column,
+        -- cable run, or servo; it only shapes how much force the pilot
+        -- feels back). defaultProperties = {"GAIN"} is the same free-text
+        -- row CONTROLLER's own CABIN ALT/RATE are.
+        { label = "FEEL COMPUTER", abbrev = "FCFC", kind = "element", shapeType = "rect",
+          defaultProperties = {"GAIN"}, gridW = 4, gridH = 3 },
+        -- Deliberately untagged, same reasoning FIRE WARNING LIGHT's own
+        -- comment gives one system over -- an indicator/stick-shaker, not a
+        -- connected/disconnected flow state.
+        { label = "STALL WARNING", abbrev = "FCSW", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- The consuming end — an aileron, elevator, rudder, flap, or
+        -- spoiler, whatever it actually is. One generic entry rather than a
+        -- separate catalog row per surface, same reasoning HYDRAULIC's own
+        -- ACTUATOR entry gives: NAME is free text regardless, so the pilot
+        -- names this one whatever it actually is right there.
+        -- suggestedName = "USER#_SURF" is the same fill-in-the-blank
+        -- template HYDRAULIC's own ACTUATOR ("USER#_ACT") already is.
+        { label = "CONTROL SURFACE", abbrev = "FCSF", kind = "element", shapeType = "circle",
+          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_SURF" },
+    }},
+    -- The pack/distribution side of cabin conditioning -- a gas DUCT system
+    -- like PNEUMATICS/PRESSURIZATION/ICE AND RAIN PROTECTION (model/media/
+    -- airConditioning.lua -- its own teal/cyan, PNEUMATICS' own bleed air
+    -- downstream of this, cooled/conditioned before it ever reaches the
+    -- cabin). Plus CABIN TEMP CONTROLLER, deliberately untagged on top --
+    -- same "logic box, not a flow node" treatment PRESSURIZATION's own
+    -- CONTROLLER already established: nothing conditioned air passes
+    -- THROUGH a zone-temperature controller the way it does through a
+    -- valve, pack, or manifold -- it only decides how much trim air to
+    -- call for.
+    { system = "AIR CONDITIONING", pipeConnectors = "DUCT", items = {
+        -- The pack's own bleed-air inlet shutoff, same single-item pattern
+        -- as every other system's own SHUTOFF VALVE/BLEED VALVE/ANTI-ICE
+        -- VALVE.
+        { label = "PACK VALVE", abbrev = "ACPV", kind = "control",
+          presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- The air cycle machine itself -- non-user-operated and nothing to
+        -- switch (PACK VALVE above already gates whether bleed air reaches
+        -- it at all), so an element rather than a control, same "just
+        -- carries/conditions whatever reaches it" componentType "path"
+        -- DUCT/MANIFOLD use. Placeholder rect geometry, same bare-geometry
+        -- treatment DUCT/BUS already get, until real art exists.
+        { label = "PACK", abbrev = "ACPK", kind = "element", shapeType = "rect",
+          gridW = 4, gridH = 3, componentType = "path" },
+        -- Same new-concept, non-user-operated "path" treatment PACK just
+        -- above gives -- a ram-air-cooled heat exchanger, not a switchable
+        -- item.
+        { label = "HEAT EXCHANGER", abbrev = "ACHX", kind = "element", shapeType = "rect",
+          gridW = 3, gridH = 2, componentType = "path" },
+        -- Same new-concept "path" treatment HEAT EXCHANGER gives -- strips
+        -- condensed moisture out of the cooled air before it ever reaches
+        -- MIX MANIFOLD.
+        { label = "WATER SEPARATOR", abbrev = "ACWS", kind = "element", shapeType = "rect",
+          gridW = 3, gridH = 2, componentType = "path" },
+        -- Modulates hot bleed air mixed back into the cooled pack air for
+        -- temperature trim -- same CLOSED/OPEN gate pattern PACK VALVE
+        -- above (and every other system's own SHUTOFF VALVE) uses.
+        { label = "TRIM AIR VALVE", abbrev = "ACTV", kind = "control",
+          presets = { {"CLOSED", "OPEN"} },
+          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- design as every other system's own MANIFOLD above (see
+        -- HYDRAULIC's own entry for the full comment) -- one trunk duct
+        -- splitting into n outflow lines off a header spine, just named for
+        -- what it actually does here: combining TRIM AIR VALVE's hot bleed
+        -- with WATER SEPARATOR's cooled, dried pack air before distribution.
+        { label = "MIX MANIFOLD", abbrev = "ACMM", kind = "element", shapeType = "rect",
+          gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
+        -- Non-user-operated, one-way flow -- same role/geometry-derived
+        -- conduction direction as every other system's own CHECK VALVE above
+        -- (see HYDRAULIC's own entry for the full comment), e.g. isolating
+        -- one pack's own discharge so the other pack can't push conditioned
+        -- air backward through it.
+        { label = "CHECK VALVE", abbrev = "ACCV", kind = "element", shapeType = "diode",
+          gridW = 2, gridH = 2, componentType = "directionalGate", terminals = _CHECK_VALVE_TERMINALS },
+        -- An alternate, pilot-switchable source feeding MIX MANIFOLD --
+        -- mirrors GENERATOR/PUMP's own split from BATTERY/ACCUMULATOR
+        -- exactly: pulls cabin air back into the mix on top of whatever
+        -- PACK/HEAT EXCHANGER/WATER SEPARATOR are already supplying.
+        { label = "RECIRCULATION FAN", abbrev = "ACRF", kind = "control", presets = { {"OFF", "ON"} },
+          gridSize = 2, componentType = "source" },
+        -- Deliberately untagged, same reasoning this system's own header
+        -- comment gives -- a zone-temperature logic box, not a flow node.
+        -- defaultProperties = {"ZONE TEMP"} is the same free-text row
+        -- PRESSURIZATION's own CONTROLLER CABIN ALT/RATE already is.
+        { label = "CABIN TEMP CONTROLLER", abbrev = "ACTC", kind = "element", shapeType = "rect",
+          defaultProperties = {"ZONE TEMP"}, gridW = 4, gridH = 3 },
+        -- The consuming end — a cabin zone's own distribution vent,
+        -- whatever it actually is. One generic entry rather than a
+        -- separate catalog row per zone, same reasoning OXYGEN OUTLET/
+        -- ANTI-ICE OUTLET's own comments give. suggestedName = "USER#_OUT"
+        -- is the identical fill-in-the-blank template those already use.
+        { label = "AIR OUTLET", abbrev = "ACOU", kind = "element", shapeType = "circle",
+          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+    }},
 }
 
 -- Every system is locked to exactly one of these types for its whole
@@ -1360,7 +1679,7 @@ function _isSystemTypeEntitled(systemType)
     return appSettings.entitlements ~= nil and appSettings.entitlements[systemType] == true
 end
 
--- "Bleed Air" from "BLEED AIR", for a friendlier default system name.
+-- "Fire Protection" from "FIRE PROTECTION", for a friendlier default system name.
 local function _titleCase(s)
     local words = {}
     for word in s:gmatch("%S+") do
@@ -1389,6 +1708,32 @@ function _buildDemoCatalogSystem(catalogEntry)
     local poweredColor = (medium and medium.style and medium.style.powered) or {1, 1, 0, 1}
     local now = os.date("%Y-%m-%d %H:%M:%S")
     local typeName = _titleCase(systemType)
+
+    -- A baked override for this systemType (see demoAircraftBaked.lua's own
+    -- header comment) replaces the generic template below entirely --
+    -- regenerated wholesale by IMPORT DEMO AIRCRAFT every time a
+    -- demoAircraftExport.lua is imported while running from source. id/
+    -- systemType/createdAt/modifiedAt are always assigned fresh here
+    -- regardless, same as the generic template path below, so a baked
+    -- record can never ship with a stale timestamp or an id that drifts
+    -- from what _findAircraft/_findSystem elsewhere in this file expect.
+    demoAircraftBakedOverrides = nil
+    gdsGui_saveLoad_loadFileContents("demoAircraftBaked.lua")
+    local override = demoAircraftBakedOverrides and demoAircraftBakedOverrides[systemType]
+    demoAircraftBakedOverrides = nil
+    if override then
+        local function copy(t)
+            if type(t) ~= "table" then return t end
+            local out = {}
+            for k, v in pairs(t) do out[k] = copy(v) end
+            return out
+        end
+        local baked = copy(override)
+        baked.id, baked.systemType, baked.createdAt, baked.modifiedAt =
+            "sys_demo_" .. systemType, systemType, now, now
+        return baked
+    end
+
     return {
         id = "sys_demo_" .. systemType, name = typeName .. " System", systemType = systemType,
         createdAt = now, modifiedAt = now,
@@ -1998,7 +2343,7 @@ local function _currentMedium()
 end
 
 -- Only ELECTRICAL sources (BATTERY, GENERATOR, ...) ever need a VDC/VAC
--- distinction — a HYDRAULIC/FUEL/BLEED AIR source's magnitude is a PRESSURE
+-- distinction — a HYDRAULIC/FUEL/PNEUMATICS source's magnitude is a PRESSURE
 -- (PSI), which has no AC/DC concept at all. Gates the extra SOURCE TYPE menu
 -- step in both the new-source-placement and PER-SOURCE SETTINGS voltage
 -- flows below. Global, not local — this file is already at Lua's
@@ -2023,14 +2368,22 @@ local SYSTEM_THUMBNAILS = {
                    pressedPath = "Sprites/systemThumb_hydraulic_pressed.png" },
     FUEL       = { path = "Sprites/systemThumb_fuel_released.png",
                    pressedPath = "Sprites/systemThumb_fuel_pressed.png" },
-    ["BLEED AIR"] = { path = "Sprites/systemThumb_bleedAir_released.png",
-                       pressedPath = "Sprites/systemThumb_bleedAir_pressed.png" },
+    PNEUMATICS = { path = "Sprites/systemThumb_pneumatics_released.png",
+                   pressedPath = "Sprites/systemThumb_pneumatics_pressed.png" },
     PRESSURIZATION = { path = "Sprites/systemThumb_pressurization_released.png",
                         pressedPath = "Sprites/systemThumb_pressurization_pressed.png" },
     OXYGEN     = { path = "Sprites/systemThumb_oxygen_released.png",
                    pressedPath = "Sprites/systemThumb_oxygen_pressed.png" },
     ["FIRE PROTECTION"] = { path = "Sprites/systemThumb_fireProtection_released.png",
                             pressedPath = "Sprites/systemThumb_fireProtection_pressed.png" },
+    POWERPLANT = { path = "Sprites/systemThumb_powerplant_released.png",
+                   pressedPath = "Sprites/systemThumb_powerplant_pressed.png" },
+    ["ICE AND RAIN PROTECTION"] = { path = "Sprites/systemThumb_iceRainProtection_released.png",
+                                     pressedPath = "Sprites/systemThumb_iceRainProtection_pressed.png" },
+    ["FLIGHT CONTROLS"] = { path = "Sprites/systemThumb_flightControls_released.png",
+                             pressedPath = "Sprites/systemThumb_flightControls_pressed.png" },
+    ["AIR CONDITIONING"] = { path = "Sprites/systemThumb_airConditioning_released.png",
+                              pressedPath = "Sprites/systemThumb_airConditioning_pressed.png" },
 }
 
 -- Builds the manageGallery's item list from SCHEMATIC_CATALOG, not from
@@ -2335,7 +2688,7 @@ function _convertLegacySchematicSystem(sys, report)
         -- A MANIFOLD/FUEL MANIFOLD not yet on the current generated design
         -- (no sprite, and MANIFOLD is the only componentType "path" rect
         -- element either system ever had — BUS's own "path" rect always has
-        -- a spritePath, DUCT's lives only in BLEED AIR, never HYDRAULIC/FUEL
+        -- a spritePath, DUCT's lives only in PNEUMATICS, never HYDRAULIC/FUEL
         -- — still "rect": a fully-upgraded one is switched to shapeType
         -- "pipeTree" below, so this never re-matches one already done)
         -- picks up the current design the first time its system loads —
@@ -5448,7 +5801,7 @@ end
 -- (DIODE, CHECK VALVE) has no button of its own: it's a one-way gate (see
 -- the Learn page's own "ONE-WAY GATE" explanation), listed under GATE
 -- alongside the switches/valves — see _openTypeMenu.
--- A role with zero matching items for THIS system (ELECTRICAL/BLEED AIR
+-- A role with zero matching items for THIS system (ELECTRICAL/PNEUMATICS
 -- have no "sink"-tagged item yet) just isn't offered — nothing to drill
 -- into. OTHER covers any catalog item with no role at all (PRESSURIZATION's
 -- CONTROLLER/MODE SWITCH — see those entries' own comments for why
@@ -5475,7 +5828,7 @@ function _openFundamentalsMenu(canvasName, sys)
     -- SINK always shows regardless of present["sink"] -- unlike the other
     -- four roles, every system gets this button up front even before any
     -- sink-tagged catalog item exists for it (every system now has one --
-    -- see TODO.md §4's catalog sweep, which gave BLEED AIR its own
+    -- see TODO.md §4's catalog sweep, which gave PNEUMATICS its own
     -- BLEED AIR OUTLET -- but this still covers whatever future system adds
     -- its own sink-less gap). Tapping it just opens _openTypeMenu's own
     -- empty-list-plus-RETURN case until one does -- deliberately blank for
@@ -9578,6 +9931,11 @@ end
 -- the app) and replaces the live aircraft_demo record with it -- the file
 -- itself has to get here first, e.g. copied out of wherever Drive/AirDrop/
 -- etc. synced a phone's export to, into love.filesystem.getSaveDirectory().
+-- Also bakes the import into demoAircraftBaked.lua (see
+-- _bakeDemoAircraftOverrides below) so it's not just this session's live
+-- copy that changed -- a future fresh install (or the demo record ever
+-- getting reseeded) picks up the same content too, once that file's
+-- committed.
 function testingImportDemoAircraftPressed()
     demoAircraftExport = nil
     local loaded = gdsGui_saveLoad_loadFileContents("demoAircraftExport.lua")
@@ -9607,7 +9965,48 @@ function testingImportDemoAircraftPressed()
     if not replaced then table.insert(schematicStore.aircraft, 1, imported) end
     if schematicStore.currentAircraftId == imported.id then _clearMainCanvas() end
     _saveSchematicStore()
-    gdsGui_choiceMenu_open("Demo aircraft imported — reopen MY AIRCRAFT to see it.", {"OK"}, nil, nil)
+    local bakedMsg = _bakeDemoAircraftOverrides(imported)
+    gdsGui_choiceMenu_open("Demo aircraft imported — reopen MY AIRCRAFT to see it." .. bakedMsg, {"OK"}, nil, nil)
+end
+
+-- Regenerates demoAircraftBaked.lua (the actual project SOURCE directory,
+-- not the save directory -- see that file's own header comment) from the
+-- just-imported aircraft's systems, keyed by systemType, so
+-- _buildDemoCatalogSystem picks this up for every FUTURE fresh seed (a new
+-- install, or the demo record ever getting deleted/reseeded), not just this
+-- session's live copy (already updated above, by the ordinary schematicStore
+-- write). Plain io.open, not love.filesystem.write -- LÖVE's sandboxed
+-- writes always land in the save directory, never the actual project tree
+-- this app was launched from (love.filesystem.getSource()), which is what
+-- "baking into source" actually means. Skipped on a packaged/fused build
+-- (getSource() there points at bundled app resources, not an editable
+-- checkout) -- dev-only by construction, same as the rest of this TESTING
+-- (DEV ONLY) panel. id/createdAt/modifiedAt are stripped per system since
+-- _buildDemoCatalogSystem always assigns those fresh at seed time anyway.
+-- Returns a one-line suffix describing what happened, for the caller's own
+-- confirmation popup.
+function _bakeDemoAircraftOverrides(imported)
+    if love.filesystem.isFused() then
+        return "\n\n(Packaged build -- source not baked, only this session's live copy was updated.)"
+    end
+    local overrides = {}
+    for _, sys in ipairs(imported.systems) do
+        if sys.systemType then
+            local copy = {}
+            for k, v in pairs(sys) do copy[k] = v end
+            copy.id, copy.createdAt, copy.modifiedAt = nil, nil, nil
+            overrides[sys.systemType] = copy
+        end
+    end
+    local source = table.show(overrides, "demoAircraftBakedOverrides")
+    local path = love.filesystem.getSource() .. "/demoAircraftBaked.lua"
+    local file, openErr = io.open(path, "w")
+    if not file then
+        return "\n\n(Could not bake into source: " .. tostring(openErr) .. ")"
+    end
+    file:write(source)
+    file:close()
+    return "\n\nBaked into demoAircraftBaked.lua -- commit it to ship this with the app."
 end
 
 -- Exercises unlockSystemTypeForTesting() without permanently flipping the
@@ -10918,7 +11317,7 @@ end
 -- either way, since a system with no medium of its own has no flow table to
 -- override in the first place). A no-op for every other system, so calling
 -- this from schematicCanvasChanged (below) costs nothing on an ELECTRICAL/
--- HYDRAULIC/FUEL/BLEED AIR canvas. Only speedPxPerSec is recomputed --
+-- HYDRAULIC/FUEL/PNEUMATICS canvas. Only speedPxPerSec is recomputed --
 -- bandPx/alpha/wiggle* all stay exactly model/media/pressurization.lua's
 -- own flow table (there is no wiggle* on PRESSURIZATION's -- see its own
 -- comment), so this never risks drifting that table's other fields out of

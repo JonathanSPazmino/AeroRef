@@ -1,16 +1,15 @@
--- model/media/bleedAir.lua
+-- model/media/pneumatics.lua
 --
--- The BLEED AIR domain's "medium" plug-in -- see model/media/hydraulic.lua's
+-- The PNEUMATICS domain's "medium" plug-in -- see model/media/hydraulic.lua's
 -- own header comment for why style's keys stay the literal "unpowered"/
 -- "powered" words regardless of medium, and model/media/electrical.lua's
 -- for the overall shape every medium follows. Registered under the exact
--- "BLEED AIR" systemType string SCHEMATIC_CATALOG/SYSTEM_THUMBNAILS already
--- use in main.lua (the space is part of the key, same as everywhere else
--- that string appears).
+-- "PNEUMATICS" systemType string SCHEMATIC_CATALOG/SYSTEM_THUMBNAILS already
+-- use in main.lua.
 local Registry = require("model.media.registry")
 
-local BLEED_AIR = {
-    name = "BLEED AIR",
+local PNEUMATICS = {
+    name = "PNEUMATICS",
     style = {
         unpowered = { 0.55, 0.55, 0.55, 1 },
         powered   = { 0.35, 0.70, 0.90, 1 }, -- flowing bleed air, pneumatic-schematic light blue
@@ -44,6 +43,6 @@ local BLEED_AIR = {
         wiggleAmp = 2.2, wigglePeriodPx = 38, wiggleSpeed = 3.4 },
 }
 
-Registry.register(BLEED_AIR.name, BLEED_AIR)
+Registry.register(PNEUMATICS.name, PNEUMATICS)
 
-return BLEED_AIR
+return PNEUMATICS

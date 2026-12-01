@@ -8254,7 +8254,7 @@ function _pipes.isLiquid(canvas)
     return canvas.pipeConnectors and canvas.connectorNoun == "PIPE"
 end
 
--- True for a liquid PIPE (see isLiquid above) OR a gas DUCT (BLEED AIR/
+-- True for a liquid PIPE (see isLiquid above) OR a gas DUCT (PNEUMATICS/
 -- PRESSURIZATION) -- the broader "something moves through this run and
 -- should show a flow animation/direction cue" gate, as opposed to isLiquid's
 -- narrower "pools, drains, and leaks like a liquid" one. Draw passes that are
@@ -8334,7 +8334,7 @@ end
 -- sideways off the path by a sine wave in piece-local distance (amp px at
 -- its peak, one full cycle every periodPx, phase in radians) -- the
 -- heat-haze "pressure-wave" wiggle _pipes.drawFlowShimmer's own drawBand
--- opts individual bands into via style.wiggleAmp (model/media/bleedAir.lua),
+-- opts individual bands into via style.wiggleAmp (model/media/pneumatics.lua),
 -- never used for a straight strokePiece call. Sampled every ~6px of path
 -- (never fewer than 2 segments) -- plenty dense for this duct's own on-
 -- screen size, and these runs are always short (one shimmer band's worth of
@@ -8533,7 +8533,7 @@ function _pipes.drawFlowDashes(canvas, w, plan, width, r, g, b)
 end
 
 -- A soft, low-alpha traveling pulse along w's own path -- the gas-duct
--- counterpart to drawFlowDashes above (model/media/bleedAir.lua's and
+-- counterpart to drawFlowDashes above (model/media/pneumatics.lua's and
 -- model/media/pressurization.lua's own "shimmer" flow tables). Three
 -- overlapping passes (long/wide/faint outer, shorter/narrower/stronger
 -- core) stand in for a soft-edged gradient LÖVE's plain line stroke can't
@@ -8563,7 +8563,7 @@ function _pipes.drawFlowShimmer(canvas, w, plan, width, r, g, b)
     -- centerline -- SHIMMER_CROSS_UNITS duct-widths. setLineWidth takes
     -- the FULL stroke width (both sides together), hence the *2.
     local outerHalf = width * _pipes.SHIMMER_CROSS_UNITS
-    -- Heat-haze wiggle (model/media/bleedAir.lua's own style.wiggleAmp;
+    -- Heat-haze wiggle (model/media/pneumatics.lua's own style.wiggleAmp;
     -- nil for every other shimmer medium, PRESSURIZATION included -- see
     -- that medium's own comment on why its shimmer stays smooth) -- a
     -- lateral sine jitter riding on top of the straight stroke, scaled down
@@ -12629,7 +12629,7 @@ function gdsGui_schematic_released(touchId, x, y)
                 -- (see gdsGui_schematic_pressed's isActiveMoveTarget branch)
                 -- and this tap never actually dragged a new bend direction.
                 -- For a PIPE or DUCT run (_pipes.hasFlow — HYDRAULIC/FUEL/
-                -- BLEED AIR/PRESSURIZATION, not a plain electrical WIRE),
+                -- PNEUMATICS/PRESSURIZATION, not a plain electrical WIRE),
                 -- that plain tap cycles its flow direction instead of
                 -- reopening the edit menu (see _pipes.cycleGravityDirection)
                 -- — quick and repeatable, same spirit as the direction-drag

@@ -7,7 +7,7 @@
 -- exact "FIRE PROTECTION" systemType string SCHEMATIC_CATALOG uses in
 -- main.lua.
 --
--- A gas DUCT system like BLEED AIR/PRESSURIZATION/OXYGEN, carrying a
+-- A gas DUCT system like PNEUMATICS/PRESSURIZATION/OXYGEN, carrying a
 -- pressurized extinguishing agent instead of bleed/cabin/crew air -- its own
 -- saturated red (the real-world color code for fire-protection hardware:
 -- extinguisher bottles, fire handles, placards) rather than any of those
@@ -27,7 +27,7 @@ local FIRE_PROTECTION = {
     magnitudeLabel = "PRESSURE",
     -- See model/media/electrical.lua's own comment on magnitudeUnit.
     magnitudeUnit = "PSI",
-    -- Same "shimmer" kind as model/media/oxygen.lua/bleedAir.lua/
+    -- Same "shimmer" kind as model/media/oxygen.lua/pneumatics.lua/
     -- pressurization.lua (a compressible gas, not discrete dashes) -- fast
     -- and bright, a one-shot discharge rather than any of those three's
     -- own continuous flow.

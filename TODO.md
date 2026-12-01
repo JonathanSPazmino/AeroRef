@@ -7,7 +7,7 @@ standalone purchase.
 **Pricing decision (locked in):**
 - Free tier: **OXYGEN system** — the simplest of all systems, chosen specifically for this
   role. Built (see §0) — catalog items, medium file, and signature shimmer/color all in place.
-- All other systems (ELECTRICAL, HYDRAULIC, FUEL, BLEED AIR, PRESSURIZATION): paid, purchased
+- All other systems (ELECTRICAL, HYDRAULIC, FUEL, PNEUMATICS, PRESSURIZATION): paid, purchased
   separately per system (à la carte) — buying one system type unlocks only that type, for any
   current or future aircraft; every other paid system stays locked until bought on its own.
   No bundle/flat-price-for-all option. Exact per-system price TBD — decided when the app is

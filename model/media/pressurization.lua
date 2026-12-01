@@ -21,7 +21,7 @@ local PRESSURIZATION = {
     magnitudeLabel = "PRESSURE",
     -- See model/media/electrical.lua's own comment on magnitudeUnit.
     magnitudeUnit = "PSI",
-    -- Same "shimmer" kind as model/media/bleedAir.lua (a compressible gas,
+    -- Same "shimmer" kind as model/media/pneumatics.lua (a compressible gas,
     -- not discrete dashes), just slower/fainter -- cabin outflow through the
     -- OUTFLOW VALVE is a trickle next to engine bleed air duct flow. Stays
     -- smooth (no wiggleAmp -- see that medium's own comment on its heat-haze

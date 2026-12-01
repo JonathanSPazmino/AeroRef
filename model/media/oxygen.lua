@@ -10,7 +10,7 @@
 -- decision) -- deliberately the simplest catalog of the six (source, path,
 -- gate, sink; no defaultProperties on any item), so its own color/flow
 -- table doesn't need to do any heavier lifting either: a gas DUCT system
--- like BLEED AIR/PRESSURIZATION, just its own saturated green (the real-
+-- like PNEUMATICS/PRESSURIZATION, just its own saturated green (the real-
 -- world color-coded for medical/aviation oxygen equipment) rather than
 -- either of those two's blue/pale-cyan, so the one system every user sees
 -- for free reads as its own thing, not a reskin.
@@ -28,7 +28,7 @@ local OXYGEN = {
     magnitudeLabel = "PRESSURE",
     -- See model/media/electrical.lua's own comment on magnitudeUnit.
     magnitudeUnit = "PSI",
-    -- Same "shimmer" kind as model/media/bleedAir.lua/pressurization.lua (a
+    -- Same "shimmer" kind as model/media/pneumatics.lua/pressurization.lua (a
     -- compressible gas, not discrete dashes) -- its own speed/band/alpha
     -- sits between the two: crew oxygen flows in a brief, light puff on
     -- mask deployment, not a continuous engine-bleed duct's own energetic
