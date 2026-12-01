@@ -4521,10 +4521,14 @@ function _propertyGrid.draw(owner, menu)
                 love.graphics.rectangle("fill", g.x + 2, rowY + 1, g.w - 4, g.rowH - 2)
             end
             love.graphics.setColor(1, 1, 1, 1)
-            local labelText = row.label
+            -- requireAll means every row in THIS grid is mandatory (see
+            -- openPropertyGrid's own comment) -- marking each label with a
+            -- leading "*" says so up front, instead of the SAVE button only
+            -- reporting a bare count of how many are still blank.
+            local labelText = menu.requireAll and ("*" .. row.label) or row.label
             if row.slider then
                 local shown = row.slider.format and string.format(row.slider.format, tonumber(row.value) or 0) or (row.value or "")
-                labelText = row.label .. ": " .. shown .. " " .. (row.slider.unit or "")
+                labelText = labelText .. ": " .. shown .. " " .. (row.slider.unit or "")
             end
             love.graphics.print(labelText, g.x + 8, rowY + (g.rowH - font:getHeight()) / 2)
 
@@ -4636,8 +4640,10 @@ function _propertyGrid.draw(owner, menu)
         love.graphics.printf(label, rect.x, rect.y + (rect.h - font:getHeight()) / 2, rect.w, "center")
     end
     button(buttons.cancel, "CANCEL", { 0.35, 0.35, 0.35, 1 }, 1)
-    local saveLabel = remaining == 0 and "SAVE" or (remaining .. " LEFT")
-    button(buttons.save, saveLabel, remaining == 0 and { 0.15, 0.55, 0.2, 1 } or { 0.3, 0.3, 0.3, 1 }, remaining == 0 and 1 or 0.6)
+    -- No more "N LEFT" count here -- the still-blank required rows already
+    -- get the red tint above, and their "*"-prefixed labels (see the row
+    -- loop above) say which ones are mandatory in the first place.
+    button(buttons.save, "SAVE", remaining == 0 and { 0.15, 0.55, 0.2, 1 } or { 0.3, 0.3, 0.3, 1 }, remaining == 0 and 1 or 0.6)
     love.graphics.setColor(1, 1, 0, 1)
     love.graphics.rectangle("line", g.x, g.y, g.w, g.h)
     love.graphics.setColor(1, 1, 1, 1)

@@ -237,6 +237,29 @@ _aircraftCompatStatus = {}
 -- not local: see _schematicVersionJustUpdated just above.
 _canvasLoadedSystemId = nil
 
+-- Which schematic-flow page (SystemSchematic/SchematicManageGallery/
+-- AircraftGallery/SchematicHome) was actually on screen the last time the
+-- user was anywhere in that flow this session -- kept current by
+-- _navSyncAll below, every time one of those four pages becomes active. nil
+-- until the flow has been visited at all this session (e.g. a cold boot
+-- that lands on MainMenu first).
+--
+-- navGoToSystemSchematic (the footer dock icon, the one shortcut into this
+-- flow from anywhere else in the app) reads this to know WHERE to resume,
+-- not just WHETHER a system happens to still be sitting in the canvas:
+-- schematicStore.currentSystemId stays set to the last system ever opened
+-- into mainCanvas even after the user steps back out to that system's own
+-- catalog gallery (SchematicManageGallery) to browse others -- without this,
+-- the dock icon would jump straight back into that stale canvas instead of
+-- the gallery the user actually last had open. Session-only, deliberately
+-- not persisted alongside appSettings.schematicLastPage (which only
+-- captures a quit/background snapshot for cold-boot resume, via
+-- _saveSchematicResumeState) -- this needs to track every in-session page
+-- change live, which writing to disk that often would be wasteful for.
+-- Global, not local: see _schematicVersionJustUpdated's own comment on the
+-- same 200-top-level-local ceiling.
+_lastSchematicFlowPage = nil
+
 -------------------------------------------------------------------------------
 -- HELPER FUNCTIONS
 -------------------------------------------------------------------------------
@@ -250,6 +273,11 @@ _canvasLoadedSystemId = nil
 local function _navSyncAll(activeDest)
     local schematicFlow = (activeDest == "SystemSchematic" or activeDest == "SchematicHome"
         or activeDest == "SchematicManageGallery" or activeDest == "AircraftGallery")
+    -- See _lastSchematicFlowPage's own comment -- only overwritten on an
+    -- actual schematic-flow page so navGoToSystemSchematic can tell a
+    -- genuine "last on SchematicManageGallery" from "last on Settings",
+    -- not just get stomped to false/nil by every other page's own sync.
+    if schematicFlow then _lastSchematicFlowPage = activeDest end
     for _, pfx in ipairs({"mainMenu", "schematic", "schematicHome", "schematicManage",
         "aircraftGallery", "learn", "settings"}) do
         gdsGui_button_setState(pfx .. "_navMainMenu",  activeDest == "MainMenu" and "pushed" or "released")
@@ -6439,7 +6467,7 @@ function schematicSystemGallerySelected(galleryName, systemId)
         return
     end
     if not isDemo and systemType and not _isSystemTypeEntitled(systemType) then
-        _openSchematicPaywall(systemType)
+        _openSchematicPaywall(systemType, systemId)
         return
     end
     if sys then
@@ -9148,8 +9176,8 @@ function createSchematicPaywallObjects()
         "simulatePurchaseSchematic", globApp.BUTTON_STATES.RELEASED, true, "paywall_footer"
     )
     gdsGui_button_create("paywallCancel", thisPageName, "pushonoff",
-        "Sprites/button_reset_pressed.png", "Sprites/button_reset_released.png",
-        "Sprites/button_reset_deactivated.png",
+        "Sprites/button_cancel_pressed.png", "Sprites/button_cancel_released.png",
+        "Sprites/button_cancel_deactivated.png",
         btnX2, footBtnY, "CC", footBtnW, footBtnH,
         "cancelSchematicPaywall", globApp.BUTTON_STATES.RELEASED, false, "paywall_footer"
     )
@@ -9290,6 +9318,17 @@ end
 -- current system, falls through to navBackToSchematicHome as before.
 -- No whole-feature paywall check here either, for the same reason
 -- navBackToSchematicHome's own comment above gives.
+--
+-- But "a system is open" (schematicStore.currentSystemId) only means it's
+-- still cached in mainCanvas -- it says nothing about whether the canvas was
+-- actually the last schematic-flow page the user was looking at. Stepping
+-- back out to that system's own catalog gallery (SchematicManageGallery) to
+-- browse other systems, then leaving the flow entirely, does NOT clear
+-- currentSystemId -- so without checking _lastSchematicFlowPage first, this
+-- would jump straight back into the stale canvas instead of the gallery the
+-- user actually left from. Only "SystemSchematic" (or nil -- never visited
+-- the flow yet this session) falls through to that canvas-resume behavior;
+-- every other schematic-flow page resumes itself directly.
 function navGoToSystemSchematic()
     if gdsGui_page_currentName() == "SystemSchematic" then _saveCurrentSystemIfDirty() end
     if _schematicVersionJustUpdated and #schematicStore.aircraft > 0 then
@@ -9297,6 +9336,25 @@ function navGoToSystemSchematic()
         gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
         _navSyncAll("AircraftGallery")
         gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
+        return
+    end
+    if _lastSchematicFlowPage == "SchematicManageGallery" then
+        local aircraft = _findCurrentAircraft()
+        if aircraft then
+            gdsGui_schematicGallery_setItems("manageGallery", _systemGalleryItems(aircraft))
+            gdsGui_outputTxtBox_setText("schematicManage_pageTitle", _aircraftSystemsTitle(aircraft))
+            _navSyncAll("SchematicManageGallery")
+            gdsGui_page_switch("LoadingSchematicManage", 11, 2, false)
+            return
+        end
+        _lastSchematicFlowPage = nil -- stale (aircraft gone) -- fall through below
+    elseif _lastSchematicFlowPage == "AircraftGallery" then
+        gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
+        _navSyncAll("AircraftGallery")
+        gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
+        return
+    elseif _lastSchematicFlowPage == "SchematicHome" then
+        navBackToSchematicHome()
         return
     end
     local currentSystem = schematicStore.currentSystemId and _findSystem(schematicStore.currentSystemId)
@@ -9313,7 +9371,7 @@ function navGoToSystemSchematic()
         -- AIRCRAFT's own systems are never paywalled either way (same
         -- isDemo bypass as that function), so this check is skipped for them.
         if not isDemoSystem and currentSystem.systemType and not _isSystemTypeEntitled(currentSystem.systemType) then
-            _openSchematicPaywall(currentSystem.systemType)
+            _openSchematicPaywall(currentSystem.systemType, schematicStore.currentSystemId)
             return
         end
         if _canvasLoadedSystemId ~= schematicStore.currentSystemId then
@@ -9363,6 +9421,13 @@ end
 -- constraint).
 _paywallTargetSystemType = nil
 
+-- The systemId the paywall was opened FOR -- either a real, already-created
+-- system's id, or (for a not-yet-created catalog slot) the same catalog type
+-- string as _paywallTargetSystemType itself. Lets simulatePurchaseSchematic
+-- below land the user straight back into THIS exact system once it's
+-- unlocked, instead of just bouncing to SchematicHome.
+_paywallTargetSystemId = nil
+
 -- The business model is per-system (à la carte) purchases (TODO.md's
 -- pricing decision), not one flat price unlocking everything -- so unlike a
 -- generic "SYSTEM SCHEMATIC is a premium feature" message, the paywall has
@@ -9371,8 +9436,9 @@ _paywallTargetSystemType = nil
 -- "jump back into the live canvas" shortcut) funnel through here instead of
 -- calling gdsGui_page_switch directly, so the title/body text and
 -- _paywallTargetSystemType always agree with whichever tile sent the user here.
-function _openSchematicPaywall(systemType)
+function _openSchematicPaywall(systemType, systemId)
     _paywallTargetSystemType = systemType
+    _paywallTargetSystemId = systemId
     gdsGui_outputTxtBox_setText("paywall_pageTitle", "UNLOCK " .. (systemType or "SYSTEM"))
     gdsGui_outputTxtBox_setText("paywallBodyText",
         (systemType or "This system") .. " is a premium feature.\n\n" ..
@@ -9636,6 +9702,7 @@ function schematicGalleryEntitlementGateTest()
     appSettings.entitlements = priorEntitlements
     globApp.currentPageIndex = priorPageIndex
     _paywallTargetSystemType = nil
+    _paywallTargetSystemId = nil
     _syncPaidLoadingScreenSkip()
 
     return oxygenNeverLocked, paidItemLocked, redirectedToPaywall, paywallTargetsTheRightSystem
@@ -9683,16 +9750,55 @@ function schematicStoreRoundTripsLockedSystemTypeTest()
     return ok, voltageSurvived
 end
 
+-- Lands the user straight into the system they just unlocked, not back at
+-- SchematicHome -- same "tapping an unlocked tile" outcome
+-- schematicSystemGallerySelected gives a real system (open into canvas) or a
+-- not-yet-created catalog slot (create the record, then open into design
+-- mode), just without that function's menu/entitlement steps since both are
+-- already settled here.
 function simulatePurchaseSchematic()
-    unlockSystemTypeForTesting(_paywallTargetSystemType)
+    local systemType = _paywallTargetSystemType
+    local systemId = _paywallTargetSystemId
+    unlockSystemTypeForTesting(systemType)
     _paywallTargetSystemType = nil
+    _paywallTargetSystemId = nil
     _refreshSchematicHomeAvailability()
+
+    local sys = systemId and _findSystem(systemId)
+    local mode = "design"
+    if sys then
+        mode = appSettings.schematicEditMode and "design" or "control"
+    else
+        local aircraft = _findCurrentAircraft()
+        if aircraft and systemType and _findCatalogEntryForType(systemType) then
+            local id = gdsGui_saveLoad_createIdNumber(aircraft.systems, "id", 17)
+            local now = os.date("%Y-%m-%d %H:%M:%S")
+            table.insert(aircraft.systems, {
+                id = id, name = _titleCase(systemType) .. " System", systemType = systemType,
+                createdAt = now, modifiedAt = now,
+                elements = {}, wires = {}, controls = {}, annunciators = {}, snapshots = {},
+            })
+            _saveSchematicStore()
+            systemId = id
+        end
+    end
+
+    if systemId then
+        _openSystemIntoCanvas(systemId, mode)
+        _navSyncAll("SystemSchematic")
+        gdsGui_page_switch("LoadingSchematic", 7, 3, false)
+        return
+    end
+
+    -- No aircraft/catalog entry to resolve against (shouldn't normally
+    -- happen) -- fall back to the old behavior rather than strand the user.
     _navSyncAll("SchematicHome")
     gdsGui_page_switch("LoadingSchematicHome", 9, 2, false)
 end
 
 function cancelSchematicPaywall()
     _paywallTargetSystemType = nil
+    _paywallTargetSystemId = nil
     navGoToAircraftSystems()
 end
 
