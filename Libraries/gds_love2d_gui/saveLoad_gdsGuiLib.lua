@@ -485,5 +485,241 @@ function table.show(tbl, varName, baseIndent)
     return table.concat(chunks)
 end
 
+-- Data-only counterpart to table.show, for content that didn't originate on
+-- this device (an imported .aeroref aircraft, a demoAircraftExport.lua
+-- dropped in from another machine). gdsGui_saveLoad_loadFileContents runs a
+-- file as Lua (love.filesystem.load + pcall) -- fine for the app's own saves,
+-- but an imported file is attacker-controlled, and running it as code would
+-- hand whoever crafted it the same love.filesystem/os/io access the app has.
+-- This instead hand-parses the exact literal grammar table.show emits
+-- (nested { [key] = value; } tables of strings/numbers/booleans, plus the
+-- math.huge/(0/0) special forms) character-by-character -- it never calls
+-- load/loadstring/dofile, so the input can only ever become a plain table,
+-- never a running statement. A caller supplying anything else (an appended
+-- statement, a function call as a value, a cyclic self-reference's deferred
+-- assignment, nesting beyond GDSGUI_SAVELOAD_MAX_LITERAL_DEPTH) gets a parse
+-- error instead of a result.
+local GDSGUI_SAVELOAD_MAX_LITERAL_DEPTH = 64
+
+local function gdsGui_saveLoad_parseLiteral(src)
+    local pos = 1
+    local len = #src
+
+    local function fail(msg)
+        error(string.format("parse error at byte %d: %s", pos, msg), 0)
+    end
+
+    local function skipWs()
+        while pos <= len do
+            local c = src:sub(pos, pos)
+            if c == " " or c == "\t" or c == "\r" or c == "\n" then
+                pos = pos + 1
+            elseif src:sub(pos, pos + 1) == "--" then
+                local nl = src:find("\n", pos, true)
+                pos = nl and (nl + 1) or (len + 1)
+            else
+                break
+            end
+        end
+    end
+
+    local function peek()
+        return src:sub(pos, pos)
+    end
+
+    local function expect(ch)
+        skipWs()
+        if src:sub(pos, pos) ~= ch then
+            fail("expected '" .. ch .. "' but found '" .. peek() .. "'")
+        end
+        pos = pos + 1
+    end
+
+    -- Keyword match on a word boundary, so e.g. "truex" isn't misread as
+    -- "true" followed by garbage that then fails somewhere else confusingly.
+    local function matchKeyword(word)
+        skipWs()
+        if src:sub(pos, pos + #word - 1) == word then
+            local after = src:sub(pos + #word, pos + #word)
+            if after == "" or not after:match("[%w_]") then
+                pos = pos + #word
+                return true
+            end
+        end
+        return false
+    end
+
+    local function parseIdent()
+        skipWs()
+        local s, e = src:find("^[%a_][%w_]*", pos)
+        if not s then fail("expected identifier") end
+        pos = e + 1
+    end
+
+    local function parseStringLiteral()
+        if peek() ~= '"' then fail("expected string literal") end
+        pos = pos + 1
+        local out = {}
+        while true do
+            if pos > len then fail("unterminated string literal") end
+            local c = src:sub(pos, pos)
+            if c == '"' then
+                pos = pos + 1
+                break
+            elseif c == "\\" then
+                pos = pos + 1
+                local e = src:sub(pos, pos)
+                if e == "n" then out[#out+1] = "\n"; pos = pos + 1
+                elseif e == "t" then out[#out+1] = "\t"; pos = pos + 1
+                elseif e == "r" then out[#out+1] = "\r"; pos = pos + 1
+                elseif e == "a" then out[#out+1] = "\a"; pos = pos + 1
+                elseif e == "b" then out[#out+1] = "\b"; pos = pos + 1
+                elseif e == "f" then out[#out+1] = "\f"; pos = pos + 1
+                elseif e == "v" then out[#out+1] = "\v"; pos = pos + 1
+                elseif e == "\\" then out[#out+1] = "\\"; pos = pos + 1
+                elseif e == '"' then out[#out+1] = '"'; pos = pos + 1
+                elseif e == "'" then out[#out+1] = "'"; pos = pos + 1
+                elseif e == "\n" then out[#out+1] = "\n"; pos = pos + 1
+                elseif e:match("%d") then
+                    local s2, e2 = src:find("^%d%d?%d?", pos)
+                    local n = tonumber(src:sub(s2, e2))
+                    if not n or n > 255 then fail("invalid decimal escape") end
+                    out[#out+1] = string.char(n)
+                    pos = e2 + 1
+                else
+                    fail("unsupported escape sequence '\\" .. e .. "'")
+                end
+            else
+                out[#out+1] = c
+                pos = pos + 1
+            end
+        end
+        return table.concat(out)
+    end
+
+    local function parseNumber()
+        skipWs()
+        local s, e = src:find("^%-?%d+%.?%d*", pos)
+        if not s then fail("expected number") end
+        local numStr = src:sub(s, e)
+        pos = e + 1
+        local es, ee = src:find("^[eE][%+%-]?%d+", pos)
+        if es then
+            numStr = numStr .. src:sub(es, ee)
+            pos = ee + 1
+        end
+        local n = tonumber(numStr)
+        if not n then fail("invalid numeral '" .. numStr .. "'") end
+        return n
+    end
+
+    local parseValue, parseTable
+
+    parseTable = function(depth)
+        if depth > GDSGUI_SAVELOAD_MAX_LITERAL_DEPTH then fail("table nesting too deep") end
+        expect("{")
+        local t = {}
+        skipWs()
+        if peek() == "}" then
+            pos = pos + 1
+            return t
+        end
+        while true do
+            skipWs()
+            if peek() == "}" then pos = pos + 1; break end
+            expect("[")
+            skipWs()
+            local key
+            if peek() == '"' then
+                key = parseStringLiteral()
+            else
+                key = parseNumber()
+            end
+            expect("]")
+            expect("=")
+            t[key] = parseValue(depth + 1)
+            skipWs()
+            local c = peek()
+            if c == ";" or c == "," then pos = pos + 1 end
+            skipWs()
+            if peek() == "}" then pos = pos + 1; break end
+        end
+        return t
+    end
+
+    parseValue = function(depth)
+        skipWs()
+        local c = peek()
+        if c == "{" then
+            return parseTable(depth)
+        elseif c == '"' then
+            return parseStringLiteral()
+        elseif matchKeyword("true") then
+            return true
+        elseif matchKeyword("false") then
+            return false
+        elseif matchKeyword("math.huge") then
+            return math.huge
+        elseif matchKeyword("-math.huge") then
+            return -math.huge
+        elseif src:sub(pos, pos + 4) == "(0/0)" then
+            pos = pos + 5
+            return 0/0
+        else
+            return parseNumber()
+        end
+    end
+
+    skipWs()
+    parseIdent() -- the "varName" left of "=" -- discarded, caller doesn't need it
+    expect("=")
+    local value = parseValue(1)
+    skipWs()
+    if peek() == ";" then pos = pos + 1 end
+    skipWs()
+    if pos <= len then
+        fail("unexpected trailing content after top-level value")
+    end
+    return value
+end
+
+-- Public entry point: never raises, always returns (ok, valueOrErrorMessage).
+function gdsGui_saveLoad_parseDataLiteral(src)
+    local ok, result = pcall(gdsGui_saveLoad_parseLiteral, src)
+    if not ok then
+        return false, result
+    end
+    return true, result
+end
+
+-- Reads and parses an untrusted data file (one written by table.show, but
+-- not necessarily by THIS install -- an imported aircraft export) without
+-- ever executing it. Caps the file size before doing any parse work, since
+-- a hostile file doesn't need to be a valid export to make the parser (or
+-- the write that landed it on disk) do a lot of work. Returns the parsed
+-- table, or nil plus an error message.
+local GDSGUI_SAVELOAD_UNTRUSTED_MAX_BYTES = 2 * 1024 * 1024
+
+function gdsGui_saveLoad_loadUntrustedDataFile(strFileName, maxBytes)
+    maxBytes = maxBytes or GDSGUI_SAVELOAD_UNTRUSTED_MAX_BYTES
+    local info = love.filesystem.getInfo(strFileName)
+    if not info then return nil, "file not found" end
+    if info.size and info.size > maxBytes then
+        return nil, "file too large (" .. tostring(info.size) .. " bytes)"
+    end
+    local contents, readErr = love.filesystem.read(strFileName)
+    if not contents then
+        return nil, "could not read file: " .. tostring(readErr)
+    end
+    if #contents > maxBytes then
+        return nil, "file too large"
+    end
+    local ok, result = gdsGui_saveLoad_parseDataLiteral(contents)
+    if not ok then
+        return nil, result
+    end
+    return result
+end
+
 --loads all available project data from file system files see lib
  gdsGui_saveLoad_loadFileContents ("savedProjectData.lua") 

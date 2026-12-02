@@ -13485,6 +13485,8 @@ function gdsGui_schematicGallery_released(touchId, x, y)
             _handleMenuRelease(gallery, touchId, x, y)
             goto continue
         end
+        print(("DEBUG gallery_released name=%s focusTouchId=%s touchId=%s dragKind=%s")
+            :format(gallery.name, tostring(gallery.focusTouchId), tostring(touchId), tostring(gallery.dragKind)))
         if gallery.focusTouchId == touchId then
             if gallery.dragKind == "rearrange" then
                 -- Commit: gallery.items is already in its final order (every

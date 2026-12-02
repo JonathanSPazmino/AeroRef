@@ -1265,6 +1265,7 @@ function gdsGui_general_mousereleased (x, y, button, istouch, presses)
 
 			gdsGui_schematic_released ("mouse", x, y)
 
+			print(("DEBUG mousereleased x=%s y=%s"):format(tostring(x), tostring(y)))
 			gdsGui_schematicGallery_released ("mouse", x, y)
 
 			if not (gdsGui_textPrompt_isOpen() or gdsGui_choiceMenu_isOpen() or schematicModalOpen) then

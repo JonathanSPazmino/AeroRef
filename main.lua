@@ -6718,12 +6718,17 @@ end
 -- name (sanitized to safe filename characters, for a human-readable file)
 -- and its own unique id (gdsGui_saveLoad_createIdNumber, so RENAME can never
 -- collide two aircraft onto it) -- name alone would let two aircraft sharing
--- a display name silently overwrite each other's export.
+-- a display name silently overwrite each other's export. Extension is the
+-- dedicated .aeroref (not .lua, even though the content IS plain Lua source,
+-- same as every other gdsGui_saveLoad file) -- love-ios.plist declares the
+-- com.gds.aeroref.aircraft UTI for exactly this extension, which is what
+-- lets iOS offer "Open In AeroRef"/list AeroRef in the share sheet for a
+-- file like this one (see love.filedropped below).
 function _exportAircraft(aircraftId)
     local aircraft = _findAircraft(aircraftId)
     if not aircraft then return end
     local safeName = aircraft.name:gsub("[^%w%-]", "_")
-    local fileName = "aircraftExport_" .. safeName .. "_" .. aircraft.id .. ".lua"
+    local fileName = "aircraftExport_" .. safeName .. "_" .. aircraft.id .. ".aeroref"
     local ok, err = love.filesystem.write(fileName, table.show(aircraft, "aircraftExport"))
     if not ok then
         gdsGui_choiceMenu_open("Export failed: " .. tostring(err), {"OK"}, nil, nil)
@@ -6735,6 +6740,127 @@ function _exportAircraft(aircraftId)
         gdsGui_choiceMenu_open("Exported to " .. fileName .. " in:\n" .. love.filesystem.getSaveDirectory(),
             {"OK"}, nil, nil)
     end
+end
+
+-- Fixed filename love.system.pickFile() copies the user's chosen file to
+-- (see wrap_System.cpp's pickFile/pickFileResult, added to the vendored
+-- engine under ~/softDev/love2d_AeroRef for exactly this) -- polled for in
+-- love.update below. One fixed name is all this needs since only one pick
+-- can ever be in flight at a time. Global, not local: main.lua is at Lua's
+-- 200-local ceiling.
+_AIRCRAFT_IMPORT_PENDING_FILE = "aircraftImportPending.aeroref"
+
+-- IMPORT counterpart to _exportAircraft above, reached from SchematicHome's
+-- own IMPORT tile rather than a per-aircraft menu (there's no aircraft to
+-- pick it from yet -- importing is how one shows up). On iOS this pops the
+-- native document picker (love.system.pickFile) so the user can browse
+-- Files/Drive/AirDrop-saved files directly; the actual import happens later,
+-- once love.update's poll below sees pickFileResult() come back non-nil.
+-- Everywhere else (desktop, during dev) there's no picker binding, so this
+-- instead lists whatever aircraftExport_*.aeroref files are already sitting
+-- in this machine's own save directory (e.g. dropped there by hand, same as
+-- the dev-only demo import) and lets the user choose one directly. A third
+-- route entirely -- iOS's "Open In AeroRef"/share sheet handing a .aeroref
+-- file straight to the app -- doesn't go through this button at all; see
+-- love.filedropped below.
+function schematicHomeImportPressed()
+    if love.system.pickFile then
+        love.system.pickFile(love.filesystem.getSaveDirectory() .. "/" .. _AIRCRAFT_IMPORT_PENDING_FILE)
+        return
+    end
+    local candidates = {}
+    for _, name in ipairs(love.filesystem.getDirectoryItems("")) do
+        if name:match("^aircraftExport_.*%.aeroref$") then
+            table.insert(candidates, name)
+        end
+    end
+    if #candidates == 0 then
+        gdsGui_choiceMenu_open(
+            "No aircraftExport_*.aeroref found in:\n" .. love.filesystem.getSaveDirectory(),
+            {"OK"}, nil, nil)
+        return
+    end
+    table.insert(candidates, "CANCEL")
+    gdsGui_choiceMenu_open("IMPORT AIRCRAFT:", candidates, "schematicImportAircraftFileChosen", nil)
+end
+
+function schematicImportAircraftFileChosen(optionText)
+    if not optionText or optionText == "CANCEL" then return end
+    _importAircraftFile(optionText)
+end
+
+-- Shared by both the iOS picker path (love.update's poll, below) and the
+-- desktop file-choice fallback above. fileName is relative to the save
+-- directory. Always assigns a fresh id (gdsGui_saveLoad_createIdNumber)
+-- rather than keeping whatever the export carried -- unlike the dev-only
+-- demo import's fixed "aircraft_demo" slot, a real imported aircraft has no
+-- single reserved id to land on, and keeping the old one risks colliding
+-- with an aircraft already created independently on this machine.
+--
+-- Uses gdsGui_saveLoad_loadUntrustedDataFile rather than
+-- gdsGui_saveLoad_loadFileContents: this file came from outside the device
+-- (AirDrop/Drive/Files/a drag-and-drop), so it's parsed as inert data, never
+-- run as Lua -- a crafted "export" can't do anything beyond fail validation.
+function _importAircraftFile(fileName)
+    local imported, loadErr = gdsGui_saveLoad_loadUntrustedDataFile(fileName)
+    if not imported or type(imported) ~= "table" or type(imported.systems) ~= "table" then
+        gdsGui_choiceMenu_open("Could not import " .. fileName .. " -- not a valid aircraft export." ..
+            (loadErr and ("\n(" .. tostring(loadErr) .. ")") or ""),
+            {"OK"}, nil, nil)
+        return
+    end
+    imported.isDemo = nil
+    imported.id = gdsGui_saveLoad_createIdNumber(schematicStore.aircraft, "id", 17)
+    imported.modifiedAt = os.date("%Y-%m-%d %H:%M:%S")
+    table.insert(schematicStore.aircraft, 1, imported)
+    _saveSchematicStore()
+    _refreshSchematicHomeAvailability()
+    gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
+    gdsGui_choiceMenu_open("Imported \"" .. imported.name .. "\" -- open MY AIRCRAFT to see it.", {"OK"}, nil, nil)
+end
+
+-- Third way into _importAircraftFile, alongside the IMPORT tile's two paths
+-- above: iOS's "Open In AeroRef"/share-sheet route. SDL already turns BOTH a
+-- cold launch via a .aeroref file (UIApplicationLaunchOptionsURLKey) and an
+-- already-running app being handed one (application:openURL:) into the exact
+-- same SDL_EVENT_DROP_FILE it uses for desktop drag-and-drop -- no custom
+-- AppDelegate/native code needed on top of the love-ios.plist UTI
+-- declaration (CFBundleDocumentTypes/UTExportedTypeDeclarations) that makes
+-- iOS offer AeroRef as a destination for a .aeroref file in the first place.
+-- love.filedropped is the matching LÖVE-standard callback (engine calls it
+-- automatically, like love.load/love.update, whenever that event arrives) --
+-- works identically on desktop too, so dragging a .aeroref file onto this
+-- window during dev exercises the same path. Filters on extension since on
+-- desktop this fires for literally any dropped file, not just aircraft
+-- exports. Size-capped before it's even read/written -- a real export is a
+-- few KB; this just stops a hostile oversized drop from being written to
+-- the sandboxed save directory at all (disk-fill DoS), independent of
+-- whatever gdsGui_saveLoad_loadUntrustedDataFile's own cap catches once
+-- _importAircraftFile parses it.
+_AIRCRAFT_IMPORT_MAX_BYTES = 2 * 1024 * 1024
+
+function love.filedropped(file)
+    local name = file:getFilename()
+    if not name or not name:lower():match("%.aeroref$") then return end
+    local size = file:getSize()
+    if size and size > _AIRCRAFT_IMPORT_MAX_BYTES then
+        gdsGui_choiceMenu_open("Could not import dropped file -- too large.", {"OK"}, nil, nil)
+        return
+    end
+    file:open("r")
+    local contents = file:read()
+    file:close()
+    if not contents then return end
+    if #contents > _AIRCRAFT_IMPORT_MAX_BYTES then
+        gdsGui_choiceMenu_open("Could not import dropped file -- too large.", {"OK"}, nil, nil)
+        return
+    end
+    local ok, err = love.filesystem.write(_AIRCRAFT_IMPORT_PENDING_FILE, contents)
+    if not ok then
+        gdsGui_choiceMenu_open("Could not import dropped file: " .. tostring(err), {"OK"}, nil, nil)
+        return
+    end
+    _importAircraftFile(_AIRCRAFT_IMPORT_PENDING_FILE)
 end
 
 -- Deleting an aircraft cascades to every system it owns (they live only
@@ -8036,6 +8162,16 @@ function love.load()
         "volumeUnitLitersSelected", globApp.BUTTON_STATES.RELEASED, true, "volumeUnitSettings"
     )
 
+    -- TESTING (DEV ONLY) panel -- every row in it is dev/debug-only tooling
+    -- (RESET APP, the demo-edit unlock, EXPORT/IMPORT DEMO AIRCRAFT), never
+    -- meant to ship. Gated on love.filesystem.isFused() -- false when
+    -- running from source (`love .`, during dev), true for a packaged
+    -- build (TestFlight/App Store/an Xcode archive) -- same fused check
+    -- _bakeDemoAircraftOverrides below already uses to tell the two apart.
+    -- Skipping container creation entirely (not just hiding the page) means
+    -- none of these widgets, or the import/export code paths they trigger,
+    -- are even reachable in a shipped build.
+    if not love.filesystem.isFused() then
     -- TEMPORARY (testing only — remove before release, along with
     -- resetAppForTesting() above): one-tap dev control that wipes every
     -- aircraft and re-locks every paid system, simulating a genuine first
@@ -8107,6 +8243,7 @@ function love.load()
         settingsBtnX, settingsRowY4, "RT", settingsCheckboxSize, settingsCheckboxSize,
         "testingImportDemoAircraftPressed", globApp.BUTTON_STATES.RELEASED, true, "testingSettings"
     )
+    end
 
     ---------------------------------------------------------------------------
     -- SYSTEM SCHEMATIC PAGE (premium feature)
@@ -8553,6 +8690,17 @@ function love.load()
         (#schematicStore.aircraft > 0) and globApp.BUTTON_STATES.RELEASED or globApp.BUTTON_STATES.DEACTIVATED,
         true, nil
     )
+    -- IMPORT — brings in an aircraft exported from another device (or
+    -- another copy of this one). Always available, unlike MY AIRCRAFT above
+    -- (importing is how a first aircraft can show up at all). Third tile in
+    -- the same 400x200 NEW/MY AIRCRAFT family (button_schematicHomeImport_*),
+    -- generated to match their black/yellow-border/bold-text style.
+    gdsGui_button_create("schematicHomeImport", "SchematicHome", "pushonoff",
+        "Sprites/button_schematicHomeImport_pressed.png", "Sprites/button_schematicHomeImport_released.png",
+        "Sprites/button_schematicHomeImport_deactivated.png",
+        0.5, 0.80, "CC", schHomeBtnW, schHomeBtnH,
+        "schematicHomeImportPressed", globApp.BUTTON_STATES.RELEASED, true, nil
+    )
 
     ---------------------------------------------------------------------------
     -- SCHEMATIC MANAGE GALLERY PAGE — scrollable grid of mini live-rendered
@@ -8782,6 +8930,20 @@ function love.update(dt)
     -- comes along to trigger the write itself.
     if _schematicDirty and love.timer.getTime() - _schematicLastSaveTime >= _SCHEMATIC_SAVE_THROTTLE_SECONDS then
         _saveCurrentSystem()
+    end
+
+    -- IMPORT's native document picker (schematicHomeImportPressed) is
+    -- asynchronous -- the user picks a file on their own schedule, in a
+    -- native sheet this Lua code has no visibility into while it's open.
+    -- Polling here is how the eventual result reaches the aircraft list;
+    -- pickFileResult() itself clears back to empty once consumed, so this
+    -- only ever fires once per completed pick. Absent entirely off iOS,
+    -- same guard as every other love.system.* custom binding.
+    if love.system.pickFileResult then
+        local path = love.system.pickFileResult()
+        if path and path ~= "" then
+            _importAircraftFile(_AIRCRAFT_IMPORT_PENDING_FILE)
+        end
     end
 
     -- Update UTC clock header label only when the minute changes
@@ -10072,24 +10234,23 @@ function testingExportDemoAircraftPressed()
 end
 
 -- Round-trip counterpart to EXPORT above (see the Settings-row comment) --
--- loads demoAircraftExport.lua from THIS machine's own save directory
--- (gdsGui_saveLoad_loadFileContents is the same load()+pcall-run helper
--- appSettings/schematicDesign already use -- nothing gets replaced if the
--- file is missing, unparsable, or errors on run, so a bad file can't crash
--- the app) and replaces the live aircraft_demo record with it -- the file
--- itself has to get here first, e.g. copied out of wherever Drive/AirDrop/
--- etc. synced a phone's export to, into love.filesystem.getSaveDirectory().
--- Also bakes the import into demoAircraftBaked.lua (see
--- _bakeDemoAircraftOverrides below) so it's not just this session's live
--- copy that changed -- a future fresh install (or the demo record ever
+-- loads demoAircraftExport.lua from THIS machine's own save directory and
+-- replaces the live aircraft_demo record with it -- the file itself has to
+-- get here first, e.g. copied out of wherever Drive/AirDrop/etc. synced a
+-- phone's export to, into love.filesystem.getSaveDirectory(). That makes
+-- its provenance exactly as external as a real IMPORT AIRCRAFT file, so
+-- this uses the same gdsGui_saveLoad_loadUntrustedDataFile parser
+-- (_importAircraftFile's comment has the full reasoning) rather than
+-- gdsGui_saveLoad_loadFileContents's load()+pcall-run -- the file is parsed
+-- as inert data, never executed, so a crafted file can't do anything beyond
+-- fail the validation below. Also bakes the import into demoAircraftBaked.lua
+-- (see _bakeDemoAircraftOverrides below) so it's not just this session's
+-- live copy that changed -- a future fresh install (or the demo record ever
 -- getting reseeded) picks up the same content too, once that file's
 -- committed.
 function testingImportDemoAircraftPressed()
-    demoAircraftExport = nil
-    local loaded = gdsGui_saveLoad_loadFileContents("demoAircraftExport.lua")
-    local imported = demoAircraftExport
-    demoAircraftExport = nil
-    if not loaded or type(imported) ~= "table" or type(imported.systems) ~= "table" then
+    local imported = gdsGui_saveLoad_loadUntrustedDataFile("demoAircraftExport.lua")
+    if not imported or type(imported) ~= "table" or type(imported.systems) ~= "table" then
         gdsGui_choiceMenu_open(
             "No valid demoAircraftExport.lua found in:\n" .. love.filesystem.getSaveDirectory(),
             {"OK"}, nil, nil)
