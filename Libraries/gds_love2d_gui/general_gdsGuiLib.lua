@@ -529,6 +529,23 @@ function gdsGui_general_loadSmoothImage (path)
 	return img
 end
 
+-- Follow-up audit, after the filtering fix above shipped: checked every
+-- button sprite's actual SOURCE resolution against its actual on-screen
+-- draw size (width/height * love.graphics.getDPIScale(), worst case 3x on
+-- an iPhone) across every distinct size tier main.lua's button_create
+-- calls use -- 33/28pt buttons (min/sec +/-, mode/pause/reset,
+-- export/import) on 100x100px art, 50pt nav/tool icons (bottom nav,
+-- schematic dock buttons, menu/snapshot/fullscreen) on 400x400px art,
+-- 120/96pt paywall/T&C buttons on 400x200px art. Every tier's source
+-- resolution comfortably covers (or, at 33pt, almost exactly matches) its
+-- own worst-case draw size, and none of these width/height values scale
+-- with window size (they're fixed-point constants, not
+-- globApp.safeScreenArea fractions), so this holds even at the app's own
+-- maximum 1920px resizable window. No sprite is actually undersized for
+-- where it's drawn -- NO CHANGE NEEDED beyond the filtering fix itself;
+-- going further would mean re-exporting the art at higher native fidelity
+-- (a design task, not a rendering one), not a resolution bump.
+
 -- The width of one device pixel in drawing units: a true hairline on a
 -- Retina screen (1/3 on most iPhones), 1 on a plain desktop display.
 function gdsGui_general_hairline ()
