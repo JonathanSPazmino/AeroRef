@@ -421,7 +421,7 @@ demoAircraftBakedOverrides = {
       };
       ["systemType"] = "HYDRAULIC";
    };
-   ["BLEED AIR"] = {
+   ["PNEUMATICS"] = {
       ["annunciators"] = {};
       ["snapshots"] = {
          ["demoSw=1"] = {
@@ -498,7 +498,7 @@ demoAircraftBakedOverrides = {
             ["id"] = "demoSrc";
          };
       };
-      ["systemType"] = "BLEED AIR";
+      ["systemType"] = "PNEUMATICS";
    };
    ["PRESSURIZATION"] = {
       ["annunciators"] = {};

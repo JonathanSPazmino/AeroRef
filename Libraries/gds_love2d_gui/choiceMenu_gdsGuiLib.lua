@@ -30,7 +30,7 @@ local _IMAGE_GAP     = 10
 local _imageCache = {}
 local function _loadImage(path)
     if not _imageCache[path] then
-        _imageCache[path] = love.graphics.newImage(path)
+        _imageCache[path] = gdsGui_general_loadSmoothImage(path)
     end
     return _imageCache[path]
 end

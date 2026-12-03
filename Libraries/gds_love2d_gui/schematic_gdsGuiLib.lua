@@ -6716,14 +6716,12 @@ end
 -- frame than gallery tiles are rebuilt).
 -- Element art is drawn far smaller than its source (1080 px squares down to a
 -- few dozen pixels), so it's mipmapped and linearly filtered: smooth edges, and
--- no shimmer as the canvas pans and zooms. Falls back to a plain image where
--- mipmaps aren't supported.
+-- no shimmer as the canvas pans and zooms. Delegates to general_gdsGuiLib.lua's
+-- gdsGui_general_loadSmoothImage (the same guarded mipmap+linear pattern,
+-- promoted there so every other sprite loader in the library can reuse it too)
+-- -- kept as its own name since every call site in this file already uses it.
 gdsGui_schematic_internal_loadSmoothImage = function(path)
-    local ok, img = pcall(love.graphics.newImage, path, { mipmaps = true })
-    if not ok then img = love.graphics.newImage(path) end
-    img:setFilter("linear", "linear")
-    if ok then pcall(img.setMipmapFilter, img, "linear") end
-    return img
+    return gdsGui_general_loadSmoothImage(path)
 end
 
 local _elementSpriteCache = {}
@@ -13193,6 +13191,207 @@ local function _drawGalleryTilePreview(item, tx, ty, tw, th, isPressed, alpha)
     else
         _drawMiniDiagram(item.elements, item.wires, item.controls, tx, ty, tw, th, alpha)
     end
+end
+
+--------------------------------------------------------------------------------
+-- HERO PREVIEW: a short looping showcase of one system's own signature
+-- motion (TODO.md's §2 "hero preview" bullet). The app hands in a
+-- throwaway elements/wires/controls list (e.g. its own demo catalog system)
+-- plus the medium's own .style.powered color and .flow table
+-- (model/media/*.lua), and this animates that system's wires with it:
+-- marching dashes for a "dash" medium (HYDRAULIC/FUEL/POWERPLANT), a soft
+-- traveling pulse for a "shimmer" medium (PNEUMATICS/PRESSURIZATION/OXYGEN/
+-- FIRE PROTECTION/AIR CONDITIONING/ICE AND RAIN PROTECTION), or just
+-- _glow's own breathing alpha pulse for a medium with no .flow table at all
+-- (ELECTRICAL/FLIGHT CONTROLS -- see model/media/electrical.lua's own
+-- header comment on why that breathing glow alone IS its signature).
+--
+-- Deliberately a SEPARATE function from _drawMiniDiagram above, not an
+-- extra parameter bolted onto it -- that function is still exercised every
+-- frame for every real gallery tile (whenever a systemType has no
+-- SYSTEM_THUMBNAILS sprite yet), so this new, unproven animation path stays
+-- fully isolated from it rather than risking a regression there. The two
+-- duplicate a little anchor-resolution/element-dispatch geometry as a
+-- result -- the same tradeoff _pipes.strokePiece/_pipes.strokePieceWavy
+-- already accept for an analogous reason (see that pair's own comments).
+--------------------------------------------------------------------------------
+_heroPreview = {}
+
+-- Straight-line length of a flat {x1,y1,x2,y2,...} polyline -- its own pure
+-- function (no love.graphics calls) so the marching-dash/shimmer stepping
+-- below is unit-testable without a graphics context.
+function _heroPreview.polylineLength(pts)
+    local total = 0
+    for i = 1, #pts - 2, 2 do
+        local dx, dy = pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]
+        total = total + math.sqrt(dx * dx + dy * dy)
+    end
+    return total
+end
+
+-- Draws the sub-polyline of pts between distances d0 and d1 (clamped to
+-- whichever of pts' own segments it actually overlaps) as one or more
+-- straight strokes -- the primitive both drawDash/drawShimmer below march
+-- along to fake a moving dash/band without love.graphics clipping support.
+function _heroPreview.strokeRange(pts, d0, d1)
+    local travelled = 0
+    for i = 1, #pts - 2, 2 do
+        local x1, y1, x2, y2 = pts[i], pts[i + 1], pts[i + 2], pts[i + 3]
+        local segLen = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+        if segLen > 0 then
+            local segStart, segEnd = travelled, travelled + segLen
+            local lo, hi = math.max(d0, segStart), math.min(d1, segEnd)
+            if hi > lo then
+                local f0, f1 = (lo - segStart) / segLen, (hi - segStart) / segLen
+                love.graphics.line(x1 + (x2 - x1) * f0, y1 + (y2 - y1) * f0,
+                    x1 + (x2 - x1) * f1, y1 + (y2 - y1) * f1)
+            end
+            travelled = segEnd
+        end
+    end
+end
+
+-- Marching dashes along pts in color r,g,b -- the liquid-medium ("kind =
+-- 'dash'") family. Same offset-mod-period stepping _pipes.drawFlowDashes
+-- already uses on the live canvas, just over this throwaway polyline.
+function _heroPreview.drawDash(pts, total, t, speedPxPerSec, dashPx, r, g, b, lineWidth)
+    local offset = (t * speedPxPerSec) % (dashPx * 2)
+    love.graphics.setColor(r, g, b, 0.9)
+    love.graphics.setLineWidth(lineWidth)
+    local start = offset - dashPx * 2
+    while start < total do
+        local lo, hi = math.max(0, start), math.min(total, start + dashPx)
+        if hi > lo then _heroPreview.strokeRange(pts, lo, hi) end
+        start = start + dashPx * 2
+    end
+    love.graphics.setLineWidth(1)
+end
+
+-- A soft traveling pulse along pts -- the gas-duct ("kind = 'shimmer'")
+-- family. Deliberately simpler than _pipes.drawFlowShimmer's own three-pass
+-- soft-edge gradient and heat-haze wiggle -- at hero-preview scale (a few
+-- px of duct) a single band already reads as a moving pulse, and every
+-- shimmer medium's own distinct speed/band/alpha (model/media/*.lua) still
+-- comes through.
+function _heroPreview.drawShimmer(pts, total, t, speedPxPerSec, bandPx, alpha, r, g, b, lineWidth)
+    local period = bandPx * 3
+    local offset = (t * speedPxPerSec) % period
+    love.graphics.setColor(r, g, b, alpha)
+    love.graphics.setLineWidth(lineWidth * 2.2)
+    _heroPreview.strokeRange(pts, math.max(0, offset - bandPx / 2), math.min(total, offset + bandPx / 2))
+    love.graphics.setLineWidth(1)
+end
+
+-- Draws elements/wires animated with their own medium's signature motion,
+-- scaled into an arbitrary (tx,ty,tw,th) rect -- see this section's own
+-- header comment above for the full picture. color: the medium's own
+-- .style.powered (app-resolved; this library has no idea which systemType
+-- it's drawing, same arm's-length relationship _drawMiniDiagram's own
+-- defaultColor param already has). motion: nil, or the medium's own .flow
+-- table verbatim (model/media/*.lua) -- dispatched purely by .kind, same as
+-- canvas.flowStyle already is. Elements keep their own authored
+-- defaultColor/sprite, unanimated -- only the wires carry this medium's
+-- motion, the same "current flows through the wire, the box just sits
+-- there" split the real control-mode canvas already reads as.
+function gdsGui_schematicHeroPreview_draw(elements, wires, controls, tx, ty, tw, th, color, motion)
+    local bg = _thumbnailBgColor()
+    love.graphics.setColor(bg[1], bg[2], bg[3], bg[4])
+    love.graphics.rectangle("fill", tx, ty, tw, th)
+
+    local function toPixel(fx, fy) return tx + fx * tw, ty + fy * th end
+    local function elementCenter(e)
+        local ex, ey = toPixel(e.x, e.y)
+        return ex + (e.w * tw) / 2, ey + (e.h * th) / 2
+    end
+    local function anchorCenter(id)
+        for _, e in ipairs(elements or {}) do
+            if e.id == id then return elementCenter(e) end
+        end
+        for _, c in ipairs(controls or {}) do
+            if c.id == id then return toPixel(c.x, c.y) end
+        end
+        return nil
+    end
+    -- Elbows pts toward (qx,qy) from wherever it currently ends, the same
+    -- "straight if aligned, otherwise one right-angle bend" shape
+    -- _drawOrthogonalLine/_drawMiniDiagram's own wire loop already draws,
+    -- just collecting points instead of drawing immediately.
+    local function wirePoints(w, x1, y1, x2, y2)
+        local pts = { x1, y1 }
+        local px, py = x1, y1
+        local function elbowTo(qx, qy)
+            if px ~= qx and py ~= qy then table.insert(pts, qx); table.insert(pts, py) end
+            table.insert(pts, qx); table.insert(pts, qy)
+            px, py = qx, qy
+        end
+        for _, p in ipairs(w.waypoints or {}) do
+            elbowTo(toPixel(p.x, p.y))
+        end
+        elbowTo(x2, y2)
+        return pts
+    end
+
+    -- Wires first, elements on top -- same layering _drawMiniDiagram's own
+    -- two loops already use, so an element's own body/sprite still tucks
+    -- cleanly over its wires' endpoints instead of a moving dash/band
+    -- visibly crossing over the element art.
+    local t = love.timer.getTime()
+    local pulse = motion and 1 or _glow.pulse()
+    local lineWidth = math.max(2, math.floor(math.min(tw, th) * 0.012))
+    for _, w in ipairs(wires or {}) do
+        local x1, y1 = anchorCenter(w.fromElementId)
+        local x2, y2 = anchorCenter(w.toElementId)
+        if x1 and x2 then
+            local pts = wirePoints(w, x1, y1, x2, y2)
+            local total = _heroPreview.polylineLength(pts)
+
+            love.graphics.setColor(color[1], color[2], color[3], 0.28 * pulse)
+            love.graphics.setLineWidth(lineWidth)
+            love.graphics.line(pts)
+
+            if motion and motion.kind == "dash" then
+                _heroPreview.drawDash(pts, total, t, motion.speedPxPerSec or 24,
+                    motion.dashPx or 6, color[1], color[2], color[3], lineWidth + 2)
+            elseif motion and motion.kind == "shimmer" then
+                _heroPreview.drawShimmer(pts, total, t, motion.speedPxPerSec or 24,
+                    motion.bandPx or 16, motion.alpha or 0.3, color[1], color[2], color[3], lineWidth)
+            end
+        end
+    end
+    love.graphics.setLineWidth(1)
+
+    for _, e in ipairs(elements or {}) do
+        local ex, ey = toPixel(e.x, e.y)
+        local ew, eh = e.w * tw, e.h * th
+        local c = e.defaultColor or _DEFAULT_COLOR
+        if e.spritePath then
+            _drawElementSprite(e.spritePath, ex, ey, ew, eh, c[1], c[2], c[3], c[4], e.rotation)
+        elseif e.shapePoints then
+            love.graphics.push()
+            love.graphics.translate(ex + ew / 2, ey + eh / 2)
+            love.graphics.rotate(math.rad(e.rotation or 0))
+            _shapePoly.drawLocal(e, ew, eh, c[1], c[2], c[3], c[4], 0)
+            love.graphics.pop()
+        elseif e.shapeType == "circle" then
+            love.graphics.setColor(c[1], c[2], c[3], c[4])
+            love.graphics.ellipse("fill", ex + ew / 2, ey + eh / 2, ew / 2, eh / 2)
+        elseif e.shapeType == "diode" then
+            _drawDiodeSymbol(ex + ew / 2, ey + eh / 2, ew, eh, e.rotation, c[1], c[2], c[3], c[4])
+        else
+            love.graphics.setColor(c[1], c[2], c[3], c[4])
+            love.graphics.rectangle("fill", ex, ey, ew, eh)
+        end
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- A straight 3-4-5 right-angle polyline (the same single-elbow shape a
+-- wire's own orthogonal routing already draws) should sum to exactly
+-- 3+4=7 -- locks in _heroPreview.polylineLength's own math with no graphics
+-- context needed to exercise it (registered in unitTests_gdsGuiLib.lua's
+-- "gui" suite).
+function heroPreviewPolylineLengthTest()
+    return _heroPreview.polylineLength({ 0, 0, 3, 0, 3, 4 }) == 7
 end
 
 -- A small badge over a tile's top-right corner reporting an app-supplied

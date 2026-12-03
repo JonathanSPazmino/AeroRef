@@ -203,7 +203,7 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 
 		tb.bgSprite = {}
 			if bgSprite ~= nil then
-				tb.bgSprite.sprite = love.graphics.newImage(bgSprite)
+				tb.bgSprite.sprite = gdsGui_general_loadSmoothImage(bgSprite)
 				tb.bgSprite.width  = tb.origTotalWidth / tb.bgSprite.sprite:getWidth()
 				tb.bgSprite.height = height / tb.bgSprite.sprite:getHeight()
 				tb.bgSprite.x = tb.frame.x
@@ -721,7 +721,7 @@ end
 local _bgSpriteCache = {}
 local function _loadBgSprite(path)
 	if not _bgSpriteCache[path] then
-		_bgSpriteCache[path] = love.graphics.newImage(path)
+		_bgSpriteCache[path] = gdsGui_general_loadSmoothImage(path)
 	end
 	return _bgSpriteCache[path]
 end

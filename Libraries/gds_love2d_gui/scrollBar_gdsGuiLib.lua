@@ -122,7 +122,7 @@ function gdsGui_scrollBar_create (id, strgPage, x, y, width, height, anchorPoint
 		
 		t.frame = {}
 		if t.assets.frame then
-			t.frame.img = love.graphics.newImage(t.assets.frame)
+			t.frame.img = gdsGui_general_loadSmoothImage(t.assets.frame)
 			t._dimFrameW, t._dimFrameH = t.frame.img:getDimensions()
 		end
 		if sbOrientation == "vertical" then
@@ -153,10 +153,10 @@ function gdsGui_scrollBar_create (id, strgPage, x, y, width, height, anchorPoint
 		if globApp.OperatingSystem ~= "iOS" and globApp.OperatingSystem ~= "Android" then
 			if t.orientation == "vertical" then
 
-				t.imgButtonUpArrow_active     = love.graphics.newImage(t.assets.up_active)
-				t.imgButtonUpArrow_inactive   = love.graphics.newImage(t.assets.up_inactive)
-				t.imgButtonDownArrow_active   = love.graphics.newImage(t.assets.down_active)
-				t.imgButtonDownArrow_inactive = love.graphics.newImage(t.assets.down_inactive)
+				t.imgButtonUpArrow_active     = gdsGui_general_loadSmoothImage(t.assets.up_active)
+				t.imgButtonUpArrow_inactive   = gdsGui_general_loadSmoothImage(t.assets.up_inactive)
+				t.imgButtonDownArrow_active   = gdsGui_general_loadSmoothImage(t.assets.down_active)
+				t.imgButtonDownArrow_inactive = gdsGui_general_loadSmoothImage(t.assets.down_inactive)
 
 				-- Cache pixel dimensions so draw never calls getDimensions() per frame.
 				t._dimUpW,   t._dimUpH   = t.imgButtonUpArrow_inactive:getDimensions()
@@ -189,10 +189,10 @@ function gdsGui_scrollBar_create (id, strgPage, x, y, width, height, anchorPoint
 
 			elseif t.orientation == "horizontal" then
 
-				t.imgButtonLeftArrow_active    = love.graphics.newImage(t.assets.left_active)
-				t.imgButtonLeftArrow_inactive  = love.graphics.newImage(t.assets.left_inactive)
-				t.imgButtonRightArrow_active   = love.graphics.newImage(t.assets.right_active)
-				t.imgButtonRightArrow_inactive = love.graphics.newImage(t.assets.right_inactive)
+				t.imgButtonLeftArrow_active    = gdsGui_general_loadSmoothImage(t.assets.left_active)
+				t.imgButtonLeftArrow_inactive  = gdsGui_general_loadSmoothImage(t.assets.left_inactive)
+				t.imgButtonRightArrow_active   = gdsGui_general_loadSmoothImage(t.assets.right_active)
+				t.imgButtonRightArrow_inactive = gdsGui_general_loadSmoothImage(t.assets.right_inactive)
 
 				-- Cache pixel dimensions so draw never calls getDimensions() per frame.
 				t._dimLeftW,  t._dimLeftH  = t.imgButtonLeftArrow_inactive:getDimensions()
@@ -247,7 +247,7 @@ function gdsGui_scrollBar_create (id, strgPage, x, y, width, height, anchorPoint
 
 		t.bar = {}
 		if t.assets.thumb then
-			t.bar.img = love.graphics.newImage(t.assets.thumb)
+			t.bar.img = gdsGui_general_loadSmoothImage(t.assets.thumb)
 			t._dimBarW, t._dimBarH = t.bar.img:getDimensions()
 		end
 			t.bar.position = dataRelativePosition

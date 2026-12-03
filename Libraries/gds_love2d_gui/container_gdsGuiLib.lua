@@ -66,10 +66,10 @@ local function _ensurePageSBImgs()
     if globApp.OperatingSystem == "iOS" or globApp.OperatingSystem == "Android" then return end
     local p = "Libraries/gds_love2d_gui/librarySprites/"
     _pageSBImgs = {
-        upActive     = love.graphics.newImage(p .. "gdsLoveGUI_UpArrowButton_pushed.png"),
-        upInactive   = love.graphics.newImage(p .. "gdsLoveGUI_UpArrowButton_released.png"),
-        downActive   = love.graphics.newImage(p .. "gdsLoveGUI_downArrowButton_pushed.png"),
-        downInactive = love.graphics.newImage(p .. "gdsLoveGUI_downArrowButton_released.png"),
+        upActive     = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_UpArrowButton_pushed.png"),
+        upInactive   = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_UpArrowButton_released.png"),
+        downActive   = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_downArrowButton_pushed.png"),
+        downInactive = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_downArrowButton_released.png"),
     }
 end
 

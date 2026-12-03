@@ -505,6 +505,30 @@ function gdsGui_general_newFont (size)
 	return font
 end
 
+-- Loads path as a smoothly-filtered image: linear magnification plus
+-- mipmapped minification, same guarded pattern
+-- schematic_gdsGuiLib.lua's own gdsGui_schematic_internal_loadSmoothImage
+-- already uses for element sprites and gallery thumbnails (that function
+-- now just delegates here). Exists because loader_gdsGuiLib.lua's own
+-- love.graphics.setDefaultFilter("nearest", "nearest") is deliberate, not
+-- an oversight -- commit "Fix blurry text on PC: nearest-neighbour filter
+-- and integer pixel positions" set it specifically to kill a real bilinear-
+-- text-blur bug, so it stays the global default. This is the opt-IN
+-- per-image override every other sprite loader (buttons, rotary knobs,
+-- scrollbars, text box theme sprites, ...) should call instead of a bare
+-- love.graphics.newImage when the sprite is drawn scaled (almost always --
+-- this app's source art runs 200-1080px, drawn far smaller), the same way
+-- gdsGui_general_newFont above is the one opt-in override for text. Falls
+-- back to a plain image, still linearly filtered, where mipmaps aren't
+-- supported.
+function gdsGui_general_loadSmoothImage (path)
+	local ok, img = pcall(love.graphics.newImage, path, { mipmaps = true })
+	if not ok then img = love.graphics.newImage(path) end
+	img:setFilter("linear", "linear")
+	if ok then pcall(img.setMipmapFilter, img, "linear") end
+	return img
+end
+
 -- The width of one device pixel in drawing units: a true hairline on a
 -- Retina screen (1/3 on most iPhones), 1 on a plain desktop display.
 function gdsGui_general_hairline ()

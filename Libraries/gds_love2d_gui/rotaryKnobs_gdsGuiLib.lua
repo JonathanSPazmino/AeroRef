@@ -167,8 +167,8 @@ function gdsGui_rotaryKnob_create(id, page, x, y, anchorPoint, size, numDetents,
     knob.focusTouchId  = nil
     knob.focusedPart   = nil
 
-    knob.imgReleased = love.graphics.newImage(spriteReleased)
-    knob.imgFocused  = love.graphics.newImage(spriteFocused)
+    knob.imgReleased = gdsGui_general_loadSmoothImage(spriteReleased)
+    knob.imgFocused  = gdsGui_general_loadSmoothImage(spriteFocused)
 
     knob.original = {
         x           = x,
@@ -237,14 +237,14 @@ function gdsGui_rotaryKnob_createDual(id, page, x, y, anchorPoint, size,
     knob.focusedPart   = nil  -- "outer" | "inner" | nil
 
     -- Outer knob sprites stored at the top level (mirrors single-knob layout).
-    knob.imgReleased = love.graphics.newImage(outerSpriteReleased)
-    knob.imgFocused  = love.graphics.newImage(outerSpriteFocused)
+    knob.imgReleased = gdsGui_general_loadSmoothImage(outerSpriteReleased)
+    knob.imgFocused  = gdsGui_general_loadSmoothImage(outerSpriteFocused)
 
     -- Inner knob data lives in a sub-table so it can carry its own sprites,
     -- angle, detent state, and callback independently of the outer knob.
     knob.inner = {}
-    knob.inner.imgReleased = love.graphics.newImage(innerSpriteReleased)
-    knob.inner.imgFocused  = love.graphics.newImage(innerSpriteFocused)
+    knob.inner.imgReleased = gdsGui_general_loadSmoothImage(innerSpriteReleased)
+    knob.inner.imgFocused  = gdsGui_general_loadSmoothImage(innerSpriteFocused)
 
     knob.original = {
         x           = x,

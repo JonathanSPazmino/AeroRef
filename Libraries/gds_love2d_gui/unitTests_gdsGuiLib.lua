@@ -313,4 +313,17 @@ gdsGui_unitTests_registerSuite("gui", function()
 						["funcParameters"]={globApp.safeScreenArea.x + 1 ,globApp.safeScreenArea.y + 1},
 						["funcExpctOutput"]={true}}
 
+		--------------------------------------------------------------------------
+								--SCHEMATIC_GDSGUILIB.LUA (hero preview)
+		--------------------------------------------------------------------------
+		-- A straight 3-4-5 right-angle polyline (the same "elbow" shape a
+		-- wire's own orthogonal routing already draws) should sum to exactly
+		-- 3+4=7 -- locks in the pure polyline-length math
+		-- _heroPreview.drawDash/drawShimmer march along (TODO.md §2's "hero
+		-- preview" bullet), with no graphics context needed to exercise it.
+		gdsGui_dev_testExecute {["id"]="heroPreview_polylineLength_rightAngleSumsSegments",
+						["funcName"]={"heroPreviewPolylineLengthTest"},
+						["funcParameters"]={0},
+						["funcExpctOutput"]={true}}
+
 end)

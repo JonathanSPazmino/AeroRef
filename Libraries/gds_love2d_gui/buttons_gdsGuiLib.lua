@@ -95,9 +95,9 @@ function gdsGui_button_create(label, page, buttonType, imgPressed, imgReleased, 
 
     -- Store images in a sub-table for cleaner state-based drawing.
     newButton.images = {
-        [globApp.BUTTON_STATES.DEACTIVATED] = imgDeactivated and love.graphics.newImage(imgDeactivated),
-        [globApp.BUTTON_STATES.RELEASED]    = imgReleased    and love.graphics.newImage(imgReleased),
-        [globApp.BUTTON_STATES.PRESSED]     = imgPressed     and love.graphics.newImage(imgPressed),
+        [globApp.BUTTON_STATES.DEACTIVATED] = imgDeactivated and gdsGui_general_loadSmoothImage(imgDeactivated),
+        [globApp.BUTTON_STATES.RELEASED]    = imgReleased    and gdsGui_general_loadSmoothImage(imgReleased),
+        [globApp.BUTTON_STATES.PRESSED]     = imgPressed     and gdsGui_general_loadSmoothImage(imgPressed),
     }
 
     -- Store original relative properties for robust resizing
@@ -333,9 +333,9 @@ end
 function gdsGui_button_setImages(buttonName, imgPressed, imgReleased, imgDeactivated)
     for _, b in ipairs(globApp.objects.buttons) do
         if b.name == buttonName then
-            if imgDeactivated then b.images[globApp.BUTTON_STATES.DEACTIVATED] = love.graphics.newImage(imgDeactivated) end
-            if imgReleased    then b.images[globApp.BUTTON_STATES.RELEASED]    = love.graphics.newImage(imgReleased) end
-            if imgPressed     then b.images[globApp.BUTTON_STATES.PRESSED]     = love.graphics.newImage(imgPressed) end
+            if imgDeactivated then b.images[globApp.BUTTON_STATES.DEACTIVATED] = gdsGui_general_loadSmoothImage(imgDeactivated) end
+            if imgReleased    then b.images[globApp.BUTTON_STATES.RELEASED]    = gdsGui_general_loadSmoothImage(imgReleased) end
+            if imgPressed     then b.images[globApp.BUTTON_STATES.PRESSED]     = gdsGui_general_loadSmoothImage(imgPressed) end
             local baseImage = b.images[globApp.BUTTON_STATES.RELEASED] or b.images[globApp.BUTTON_STATES.PRESSED]
             b.factorWidth  = baseImage and (b.mywidth  / baseImage:getWidth())  or 1
             b.factorHeight = baseImage and (b.myheight / baseImage:getHeight()) or 1

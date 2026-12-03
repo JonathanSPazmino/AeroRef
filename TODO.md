@@ -123,8 +123,34 @@ distinct *identity* per system, not just functional cues:
       immediately, not just on next open. Locked in with
       `pressurizationControllerRateFPM_readsNumericRatePropertyTest` and
       `..._blankOrMissingReturnsNilTest`
-- [ ] Per system: a short looping "hero" preview (2-4s) usable both as the in-app locked-tile teaser and as
-      App Store marketing material
+- [x] Per system: a short looping "hero" preview (2-4s) usable both as the in-app locked-tile teaser and
+      as App Store marketing material — built the in-app half: a new, self-contained animation primitive
+      (`gdsGui_schematicHeroPreview_draw`/`_heroPreview.*`, schematic_gdsGuiLib.lua) that redraws a
+      throwaway elements/wires/controls list scaled into an arbitrary rect, with each wire carrying its
+      medium's own signature motion — marching dashes for a "dash" medium, a soft traveling pulse for a
+      "shimmer" medium, or just `_glow`'s existing breathing-alpha pulse for a medium with no `.flow` table
+      at all (ELECTRICAL/FLIGHT CONTROLS). Deliberately a separate function from the existing static
+      `_drawMiniDiagram`, not an extra parameter on it, so this new path can't regress that function's own
+      already-shipped gallery-tile rendering. Wired into the SchematicPaywall page (previously just a
+      generic "PREMIUM FEATURE" text block, identical for every system) via `_buildPaywallPreview`/
+      `_drawSchematicPaywallPreview` (main.lua): `_openSchematicPaywall` now builds and caches one
+      system's own demo circuit (reusing `_buildDemoCatalogSystem`, the same data that backs the free DEMO
+      AIRCRAFT showcase) plus its medium's `.style.powered` color/`.flow` table, drawn every frame via the
+      existing `preButtonDrawHook` slot. Found and fixed a real bug along the way while tracing this:
+      `demoAircraftBaked.lua`'s baked-override table was still keyed `"BLEED AIR"` (both the outer key and
+      the inner `systemType` field) from before that system was renamed to PNEUMATICS (see §2's own
+      history above) — `_buildDemoCatalogSystem` looks up the override by the *current* systemType string,
+      so PNEUMATICS' hand-built demo circuit was silently dead/unreachable until this fix; it (and every
+      other system's hero preview) now actually shows its own real wired circuit, not the generic
+      1-source/1-sink fallback template. Locked in with `heroPreviewPolylineLengthTest` (gui suite, pure
+      polyline-length math, no graphics context needed) and `paywallPreviewResolvesMediumTest` (app suite —
+      HYDRAULIC resolves its own dash motion/color, ELECTRICAL resolves no motion at all). Verified the
+      app loads and runs with no errors via an isolated throwaway-identity `love` instance (separate save
+      directory, never touching the real one) rather than real on-device interaction — live visual
+      confirmation of the paywall screen itself is still outstanding. Still open: the actual *App Store
+      marketing material* half — screen-recording this running loop into a video/GIF — is a manual capture
+      step outside what LÖVE2D/this codebase can produce (no video/GIF export exists, or is planned,
+      in-engine)
 - [x] Settle on a consistent visual language across the 5 (color, motion style, leak behavior) so they read
       as a family of products, not unrelated reskins — audited all three axes across all 6 media files
       (`model/media/*.lua`):

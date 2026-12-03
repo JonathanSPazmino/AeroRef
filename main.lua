@@ -2082,6 +2082,14 @@ end
 _SCHEMATIC_DOCK_PANEL_PAD    = 5
 _SCHEMATIC_DOCK_PANEL_RADIUS = 12
 function drawSchematicDockBackground(pageName)
+    -- Shares this one preButtonDrawHook slot with the dock-panel chrome
+    -- below (globApp.preButtonDrawHook only ever names a single function) --
+    -- see _drawSchematicPaywallPreview's own header comment for what this
+    -- branch actually paints.
+    if pageName == "SchematicPaywall" then
+        _drawSchematicPaywallPreview()
+        return
+    end
     if pageName ~= "SystemSchematic" or not _schematicDockOpen then return end
     local toggle, windowTop, windowH = _schematicDockWindow()
     if not toggle then return end
@@ -8950,8 +8958,8 @@ function love.load()
     singleChimeSound = love.audio.newSource("Sounds/SingleChime_piano.wav", "static")
 
     -- Load ack overlay images (drawn manually on top of all other objects)
-    _ackReleasedImg = love.graphics.newImage("Sprites/button_ack_released.png")
-    _ackPushedImg   = love.graphics.newImage("Sprites/button_ack_pressed.png")
+    _ackReleasedImg = gdsGui_general_loadSmoothImage("Sprites/button_ack_released.png")
+    _ackPushedImg   = gdsGui_general_loadSmoothImage("Sprites/button_ack_pressed.png")
 
     selectedAltitude = 0
     selectedTime = 0
@@ -9968,8 +9976,13 @@ function createSchematicPaywallObjects()
     )
 
     gdsGui_container_create("paywallPanel", thisPageName, "", 0, 0)
+    -- Reserves the space _drawSchematicPaywallPreview below actually paints
+    -- into (the §2 "hero preview" animation) -- _PAYWALL_PREVIEW_TOP/HEIGHT
+    -- are the one shared source both this layout and that draw call read,
+    -- so the body text can never drift out of sync with where the preview
+    -- really sits.
     gdsGui_outputTxtBox_create("paywallBodyText", thisPageName, nil,
-        hdrCX, 20, "CT",
+        hdrCX, _PAYWALL_PREVIEW_TOP + _PAYWALL_PREVIEW_HEIGHT + 16, "CT",
         math.floor(globApp.safeScreenArea.w * 0.85), 160,
         {1, 1, 1, 1},
         "SYSTEM SCHEMATIC is a premium feature.\n\nThis build lets you simulate the purchase to unlock it for testing — no real payment is processed.",
@@ -10236,6 +10249,91 @@ _paywallTargetSystemType = nil
 -- unlocked, instead of just bouncing to SchematicHome.
 _paywallTargetSystemId = nil
 
+-- The paywall's own looping "hero preview" animation data (TODO.md §2) --
+-- {elements, wires, controls, color, motion}, or nil whenever the paywall
+-- isn't open. Built once per _openSchematicPaywall call below, not every
+-- frame (_buildPaywallPreview's own _buildDemoCatalogSystem call reloads
+-- demoAircraftBaked.lua off disk each time it runs), and read back every
+-- frame by _drawSchematicPaywallPreview. Global, not local: see
+-- _paywallTargetSystemType's own comment on main.lua's 200-local ceiling.
+_paywallPreview = nil
+
+-- Layout constants for the hero-preview rect createSchematicPaywallObjects/
+-- _drawSchematicPaywallPreview both read, so the body text's own layout can
+-- never drift out of sync with where the preview actually draws.
+_PAYWALL_PREVIEW_TOP    = 14
+_PAYWALL_PREVIEW_HEIGHT = 150
+_PAYWALL_PREVIEW_MARGIN = 20
+
+-- The looping "hero preview" shown behind the paywall's own text -- a
+-- throwaway demo circuit for systemType (same one _buildDemoCatalogSystem
+-- already builds for the free DEMO AIRCRAFT showcase, see that function's
+-- own header comment), always rendered as if fully "powered" (this is a
+-- decorative, non-interactive teaser, not a live simulation), colored and
+-- paced from that systemType's own medium plug-in (model/media/*.lua).
+-- motion is nil whenever that medium has no .flow table at all
+-- (ELECTRICAL/FLIGHT CONTROLS) -- gdsGui_schematicHeroPreview_draw reads
+-- that as "glow-pulse only, no wire motion on top", the same signature
+-- TODO.md §2 already settled on for ELECTRICAL. A nil/unregistered
+-- systemType (shouldn't happen -- every real redirect site always passes
+-- one) falls back to the plain gray template _buildDemoCatalogSystem's own
+-- "no medium" branch already produces, with no motion.
+function _buildPaywallPreview(systemType)
+    local medium = systemType and require("model.media.registry").get(systemType)
+    local sys = _buildDemoCatalogSystem({ system = systemType })
+    return {
+        elements = sys.elements, wires = sys.wires, controls = sys.controls,
+        color = (medium and medium.style and medium.style.powered) or {0.55, 0.55, 0.55, 1},
+        motion = medium and medium.flow,
+    }
+end
+
+-- The hero-preview rect's own absolute screen position, read off
+-- "paywallPanel"'s already-resolved container frame (gdsGui_container_
+-- finalise's own output) rather than recomputing it from globApp.safeScreenArea
+-- directly -- keeps this in step with wherever that container actually sits/
+-- resizes to, the same way _schematicDockWindow reads a real button's own
+-- resolved myx/myy instead of guessing. nil if the container isn't found
+-- (shouldn't happen once createSchematicPaywallObjects has run once).
+function _paywallPreviewRect()
+    for _, cont in ipairs(globApp.objects.containers) do
+        if cont.name == "paywallPanel" then
+            return cont.frame.x + _PAYWALL_PREVIEW_MARGIN, cont.frame.y + _PAYWALL_PREVIEW_TOP,
+                cont.frame.width - _PAYWALL_PREVIEW_MARGIN * 2, _PAYWALL_PREVIEW_HEIGHT
+        end
+    end
+    return nil
+end
+
+-- Registered as globApp.preButtonDrawHook (see drawSchematicDockBackground's
+-- own early branch below) -- paints _paywallPreview, while the paywall is
+-- the active page, behind the page's own text/buttons.
+function _drawSchematicPaywallPreview()
+    if not _paywallPreview then return end
+    local px, py, pw, ph = _paywallPreviewRect()
+    if not px then return end
+    gdsGui_schematicHeroPreview_draw(_paywallPreview.elements, _paywallPreview.wires,
+        _paywallPreview.controls, px, py, pw, ph, _paywallPreview.color, _paywallPreview.motion)
+end
+
+-- TODO.md §2's "hero preview" bullet: locks in _buildPaywallPreview's own
+-- per-medium dispatch -- HYDRAULIC (a "dash" medium) gets its own
+-- marching-dash motion plus its own red-orange color; ELECTRICAL (no .flow
+-- table at all -- see model/media/electrical.lua's own header comment on
+-- why its breathing glow alone IS its signature) gets no motion at all, so
+-- gdsGui_schematicHeroPreview_draw falls back to _glow's own pulse for it
+-- instead of a wire-dash cue, plus its own yellow.
+function paywallPreviewResolvesMediumTest()
+    local hydraulic = require("model.media.registry").get("HYDRAULIC")
+    local electrical = require("model.media.registry").get("ELECTRICAL")
+    local h = _buildPaywallPreview("HYDRAULIC")
+    local e = _buildPaywallPreview("ELECTRICAL")
+    return h.motion ~= nil and h.motion.kind == "dash"
+        and h.color[1] == hydraulic.style.powered[1] and h.color[2] == hydraulic.style.powered[2]
+        and e.motion == nil
+        and e.color[1] == electrical.style.powered[1] and e.color[2] == electrical.style.powered[2]
+end
+
 -- The business model is per-system (à la carte) purchases (TODO.md's
 -- pricing decision), not one flat price unlocking everything -- so unlike a
 -- generic "SYSTEM SCHEMATIC is a premium feature" message, the paywall has
@@ -10247,6 +10345,7 @@ _paywallTargetSystemId = nil
 function _openSchematicPaywall(systemType, systemId)
     _paywallTargetSystemType = systemType
     _paywallTargetSystemId = systemId
+    _paywallPreview = _buildPaywallPreview(systemType)
     gdsGui_outputTxtBox_setText("paywall_pageTitle", "UNLOCK " .. (systemType or "SYSTEM"))
     gdsGui_outputTxtBox_setText("paywallBodyText",
         (systemType or "This system") .. " is a premium feature.\n\n" ..
@@ -10556,6 +10655,7 @@ function schematicGalleryEntitlementGateTest()
     globApp.currentPageIndex = priorPageIndex
     _paywallTargetSystemType = nil
     _paywallTargetSystemId = nil
+    _paywallPreview = nil
     _syncPaidLoadingScreenSkip()
 
     return oxygenNeverLocked, paidItemLocked, redirectedToPaywall, paywallTargetsTheRightSystem
@@ -10615,6 +10715,7 @@ function simulatePurchaseSchematic()
     unlockSystemTypeForTesting(systemType)
     _paywallTargetSystemType = nil
     _paywallTargetSystemId = nil
+    _paywallPreview = nil
     _refreshSchematicHomeAvailability()
 
     local sys = systemId and _findSystem(systemId)
@@ -10652,6 +10753,7 @@ end
 function cancelSchematicPaywall()
     _paywallTargetSystemType = nil
     _paywallTargetSystemId = nil
+    _paywallPreview = nil
     navGoToAircraftSystems()
 end
 
@@ -15418,6 +15520,11 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcName"]={"schematicGalleryEntitlementGateTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={true, true, true, true}}
+
+    gdsGui_dev_testExecute {["id"]="paywallPreview_resolvesMediumColorAndMotion",
+        ["funcName"]={"paywallPreviewResolvesMediumTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={true}}
 
     gdsGui_dev_testExecute {["id"]="schematicGallery_holdThenDragRearrangesAndPersists",
         ["funcName"]={"schematicGalleryRearrangeTest"},

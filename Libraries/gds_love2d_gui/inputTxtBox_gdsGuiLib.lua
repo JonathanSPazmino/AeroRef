@@ -152,17 +152,17 @@ function gdsGui_inputTxtBox_create (txtBxId, page, tblTextSpecs, theme_focus, th
 			nitb.themes.sprites = {}
 
 				if theme_focus ~= nil then
-					nitb.themes.sprites.focus_png = love.graphics.newImage(theme_focus) 
+					nitb.themes.sprites.focus_png = gdsGui_general_loadSmoothImage(theme_focus) 
 				end
 
 				if theme_NOTfocus ~= nil then
-					nitb.themes.sprites.not_focused_png = love.graphics.newImage(theme_NOTfocus) 
+					nitb.themes.sprites.not_focused_png = gdsGui_general_loadSmoothImage(theme_NOTfocus) 
 					nitb.themes.sprites.width = nitb.frame.width / nitb.themes.sprites.not_focused_png:getWidth () 
 					nitb.themes.sprites.height = nitb.frame.height / nitb.themes.sprites.not_focused_png:getHeight ()
 				end
 
 				if theme_deactivated ~= nil then
-					nitb.themes.sprites.deactivated_png = love.graphics.newImage(theme_deactivated)
+					nitb.themes.sprites.deactivated_png = gdsGui_general_loadSmoothImage(theme_deactivated)
 				end
 
 		end

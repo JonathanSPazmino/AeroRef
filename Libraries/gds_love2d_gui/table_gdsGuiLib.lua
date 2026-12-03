@@ -170,7 +170,7 @@ function gdsGui_table_create (spreadSheetName, strgPage, strgspreadSheetType, da
 	}
 
 	if strgImgspreadSheetBg ~= nil then
-		t.imgSpreadSheetBg = love.graphics.newImage(strgImgspreadSheetBg)
+		t.imgSpreadSheetBg = gdsGui_general_loadSmoothImage(strgImgspreadSheetBg)
 	end
 
 	-- Initialize all sub-tables
