@@ -6814,6 +6814,18 @@ end
 -- 200-local ceiling.
 _AIRCRAFT_IMPORT_PENDING_FILE = "aircraftImportPending.aeroref"
 
+-- Same idea as _AIRCRAFT_IMPORT_PENDING_FILE just above, but for the OTHER
+-- native iOS capture (love.system.setOpenedFileDestination/
+-- openedFileResult, also added to the vendored engine): a file iOS hands
+-- this app via "Open In AeroRef"/the Files share sheet, cold launch or
+-- already running -- see that pair's own comment in ios.mm for why this
+-- exists as a separate native capture at all (SDL's own scene delegate
+-- doesn't turn that hand-off into love.filedropped on iOS). Kept as its
+-- own distinct fixed filename, not reusing _AIRCRAFT_IMPORT_PENDING_FILE,
+-- so an in-flight pickFile pick and an incoming share-sheet file can never
+-- collide on the same path.
+_AIRCRAFT_OPENED_FILE_PENDING = "aircraftOpenedPending.aeroref"
+
 -- IMPORT counterpart to _exportAircraft above, reached from SchematicHome's
 -- own IMPORT tile rather than a per-aircraft menu (there's no aircraft to
 -- pick it from yet -- importing is how one shows up). On iOS this pops the
@@ -6894,23 +6906,21 @@ function _importAircraftFile(fileName)
     navGoToAircraftSystems()
 end
 
--- Third way into _importAircraftFile, alongside the IMPORT tile's two paths
--- above: iOS's "Open In AeroRef"/share-sheet route. SDL already turns BOTH a
--- cold launch via a .aeroref file (UIApplicationLaunchOptionsURLKey) and an
--- already-running app being handed one (application:openURL:) into the exact
--- same SDL_EVENT_DROP_FILE it uses for desktop drag-and-drop -- no custom
--- AppDelegate/native code needed on top of the love-ios.plist UTI
--- declaration (CFBundleDocumentTypes/UTExportedTypeDeclarations) that makes
--- iOS offer AeroRef as a destination for a .aeroref file in the first place.
--- love.filedropped is the matching LÖVE-standard callback (engine calls it
--- automatically, like love.load/love.update, whenever that event arrives) --
--- works identically on desktop too, so dragging a .aeroref file onto this
--- window during dev exercises the same path. Filters on extension since on
--- desktop this fires for literally any dropped file, not just aircraft
--- exports. Size-capped before it's even read/written -- a real export is a
--- few KB; this just stops a hostile oversized drop from being written to
--- the sandboxed save directory at all (disk-fill DoS), independent of
--- whatever gdsGui_saveLoad_loadUntrustedDataFile's own cap catches once
+-- Desktop drag-and-drop into this window exercises the exact same
+-- SDL_EVENT_DROP_FILE -> love.filedropped path real SDL desktop backends
+-- have always supported. iOS's "Open In AeroRef"/share-sheet route does
+-- NOT go through here, despite looking like it should: confirmed on-device
+-- that SDL3's own iOS scene delegate never turns that hand-off into an
+-- SDL_EVENT_DROP_FILE, so this callback simply never fires for it, cold
+-- launch or already running, no error anywhere -- see
+-- love.system.setOpenedFileDestination/openedFileResult below (and their
+-- own comment in ios.mm) for the native capture that actually covers that
+-- route, independent of SDL. Filters on extension since on desktop this
+-- fires for literally any dropped file, not just aircraft exports.
+-- Size-capped before it's even read/written -- a real export is a few KB;
+-- this just stops a hostile oversized drop from being written to the
+-- sandboxed save directory at all (disk-fill DoS), independent of whatever
+-- gdsGui_saveLoad_loadUntrustedDataFile's own cap catches once
 -- _importAircraftFile parses it.
 _AIRCRAFT_IMPORT_MAX_BYTES = 2 * 1024 * 1024
 
@@ -7571,6 +7581,17 @@ end
 -- LOVE CALLBACKS
 -------------------------------------------------------------------------------
 function love.load()
+    -- As early as possible: a cold launch via "Open In AeroRef"/the Files
+    -- share sheet can hand iOS the file before Lua ever runs this far (see
+    -- setOpenedFileDestination's own comment in ios.mm) -- the native side
+    -- buffers it either way, but there's no reason to make it wait any
+    -- longer than this to actually flush. Absent off iOS, same guard as
+    -- every other love.system.* custom binding.
+    if love.system.setOpenedFileDestination then
+        love.system.setOpenedFileDestination(
+            love.filesystem.getSaveDirectory() .. "/" .. _AIRCRAFT_OPENED_FILE_PENDING)
+    end
+
     selectedAltitude      = 0
     selectedTime          = 0
     selectedDegree        = 0
@@ -9015,25 +9036,6 @@ function _fluidTick(dt)
 end
 
 function love.update(dt)
-    -- Consumed exactly once, on the very first tick -- see
-    -- _coldBootResumePending/_fileImportedThisBoot's own comments. By this
-    -- point the engine has already pumped this frame's events (including a
-    -- love.filedropped from a cold "Open In AeroRef" launch, if any), so
-    -- _fileImportedThisBoot is reliably set before this check runs.
-    if _coldBootResumePending then
-        _coldBootResumePending = false
-        if not _fileImportedThisBoot then
-            _performColdBootSchematicResume()
-        end
-    end
-    _fluidTick(dt)
-    -- Catches up any schematic save _requestSchematicSave() deferred (see its
-    -- own comment) once the throttle window elapses, even if no further edit
-    -- comes along to trigger the write itself.
-    if _schematicDirty and love.timer.getTime() - _schematicLastSaveTime >= _SCHEMATIC_SAVE_THROTTLE_SECONDS then
-        _saveCurrentSystem()
-    end
-
     -- IMPORT's native document picker (schematicHomeImportPressed) is
     -- asynchronous -- the user picks a file on their own schedule, in a
     -- native sheet this Lua code has no visibility into while it's open.
@@ -9046,6 +9048,39 @@ function love.update(dt)
         if path and path ~= "" then
             _importAircraftFile(_AIRCRAFT_IMPORT_PENDING_FILE)
         end
+    end
+
+    -- iOS's "Open In AeroRef"/share-sheet route -- SDL's own scene delegate
+    -- never turns that hand-off into love.filedropped on iOS (confirmed
+    -- on-device), so this native capture (see ios.mm) covers it
+    -- independently, same polling contract as pickFileResult just above.
+    -- Absent entirely off iOS, same guard.
+    if love.system.openedFileResult then
+        local path = love.system.openedFileResult()
+        if path and path ~= "" then
+            _importAircraftFile(_AIRCRAFT_OPENED_FILE_PENDING)
+        end
+    end
+
+    -- Consumed exactly once, on the very first tick -- see
+    -- _coldBootResumePending/_fileImportedThisBoot's own comments. Placed
+    -- AFTER both native-import polls above (and after the engine's own
+    -- event pump already ran this frame, which is how love.update gets
+    -- called at all) so a same-boot import via EITHER route -- the event-
+    -- pump-dispatched love.filedropped, or one of the two polls just above
+    -- -- is reliably reflected in _fileImportedThisBoot before this runs.
+    if _coldBootResumePending then
+        _coldBootResumePending = false
+        if not _fileImportedThisBoot then
+            _performColdBootSchematicResume()
+        end
+    end
+    _fluidTick(dt)
+    -- Catches up any schematic save _requestSchematicSave() deferred (see its
+    -- own comment) once the throttle window elapses, even if no further edit
+    -- comes along to trigger the write itself.
+    if _schematicDirty and love.timer.getTime() - _schematicLastSaveTime >= _SCHEMATIC_SAVE_THROTTLE_SECONDS then
+        _saveCurrentSystem()
     end
 
     -- Update UTC clock header label only when the minute changes. os.date
