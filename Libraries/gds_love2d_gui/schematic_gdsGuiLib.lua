@@ -899,10 +899,7 @@ _shapePoly.parsedCache = setmetatable({}, { __mode = "k" })
 -- A field on _shapePoly rather than its own local -- this file is already at
 -- Lua's 200-local-per-chunk ceiling (see _shapePoly's own global comment above).
 function _shapePoly._stencilMask(drawFn, value)
-    love.graphics.setStencilState("replace", "always", value)
-    love.graphics.setColorMask(false, false, false, false)
-    drawFn()
-    love.graphics.setColorMask(true, true, true, true)
+    gdsGui_general_stencilWrite(drawFn, value)
 end
 
 -- Decoded shapePoints, cached per table (each edit stores a brand-new one):
@@ -1359,10 +1356,10 @@ function _shapePoly.drawLocal(e, ew, eh, r, g, b, a, outlineAlpha)
             end, 1)
         end
     end
-    love.graphics.setStencilState("keep", "gequal", 1)
+    gdsGui_general_stencilTest("gequal", 1)
     love.graphics.setColor(r, g, b, a)
     fillSharpBody()
-    love.graphics.setStencilState()
+    gdsGui_general_stencilClear()
 
     love.graphics.setColor(1, 1, 1, outlineAlpha)
     for _, seg in ipairs(segs) do love.graphics.line(seg[1], seg[2], seg[3], seg[4]) end
@@ -1481,9 +1478,9 @@ function _shapePoly.drawLevel(canvas, e, drawBody, r, g, b, a)
     local maskTop = math.floor(screenLineY - amp) - 1
 
     _shapePoly._stencilMask(function() love.graphics.polygon("fill", points) end, 1)
-    love.graphics.setStencilState("keep", "gequal", 1)
+    gdsGui_general_stencilTest("gequal", 1)
     drawBody(r, g, b, a)
-    love.graphics.setStencilState()
+    gdsGui_general_stencilClear()
     _shapePoly._stencilMask(function()
         love.graphics.rectangle("fill", left, maskTop, right - left, bottom - maskTop)
     end, 0)

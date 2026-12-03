@@ -832,11 +832,10 @@ end
 local function _setRoundedStencil(roundedFrame)
     if not roundedFrame then return end
     local f = roundedFrame.f
-    love.graphics.setStencilState("replace", "always", 1)
-    love.graphics.setColorMask(false, false, false, false)
-    love.graphics.rectangle("fill", f.x, f.y, f.width, f.height, roundedFrame.radius, roundedFrame.radius)
-    love.graphics.setColorMask(true, true, true, true)
-    love.graphics.setStencilState("keep", "gequal", 1)
+    gdsGui_general_stencilWrite(function()
+        love.graphics.rectangle("fill", f.x, f.y, f.width, f.height, roundedFrame.radius, roundedFrame.radius)
+    end, 1)
+    gdsGui_general_stencilTest("gequal", 1)
 end
 
 local function _drawWidget(obj, clip, roundedFrame)
@@ -953,7 +952,7 @@ local function _drawContainer(cont, clip)
         end
     end
 
-    if rounded then love.graphics.setStencilState() end
+    if rounded then gdsGui_general_stencilClear() end
     love.graphics.setScissor()
 end
 

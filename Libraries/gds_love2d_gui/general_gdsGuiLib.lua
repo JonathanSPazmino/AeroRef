@@ -521,6 +521,47 @@ end
 -- gdsGui_general_newFont above is the one opt-in override for text. Falls
 -- back to a plain image, still linearly filtered, where mipmaps aren't
 -- supported.
+-- Stencil helpers that work on both LÖVE 12 (the iOS build, primary target)
+-- and LÖVE 11.x (the Windows desktop install used for development). 12 has
+-- love.graphics.setStencilState and no love.graphics.stencil; 11 is the
+-- reverse. On 12 these make exactly the calls the code made before.
+--   gdsGui_general_stencilWrite(drawFn, value): write drawFn's shape into the
+--     stencil buffer (color masked off), keeping existing stencil values.
+--   gdsGui_general_stencilTest(compare, value): only draw where
+--     (stencil compare value) holds, e.g. ("gequal", 1).
+--   gdsGui_general_stencilClear(): turn the stencil test back off.
+local _hasStencilState = love.graphics.setStencilState ~= nil
+
+function gdsGui_general_stencilWrite (drawFn, value)
+	if _hasStencilState then
+		love.graphics.setStencilState("replace", "always", value)
+		love.graphics.setColorMask(false, false, false, false)
+		drawFn()
+		love.graphics.setColorMask(true, true, true, true)
+		love.graphics.setStencilState()
+	else
+		-- keepvalues = true: 11's stencil() otherwise clears the buffer
+		-- first, unlike 12's state-based writes, which accumulate.
+		love.graphics.stencil(drawFn, "replace", value, true)
+	end
+end
+
+function gdsGui_general_stencilTest (compare, value)
+	if _hasStencilState then
+		love.graphics.setStencilState("keep", compare, value)
+	else
+		love.graphics.setStencilTest(compare, value)
+	end
+end
+
+function gdsGui_general_stencilClear ()
+	if _hasStencilState then
+		love.graphics.setStencilState()
+	else
+		love.graphics.setStencilTest()
+	end
+end
+
 function gdsGui_general_loadSmoothImage (path)
 	local ok, img = pcall(love.graphics.newImage, path, { mipmaps = true })
 	if not ok then img = love.graphics.newImage(path) end

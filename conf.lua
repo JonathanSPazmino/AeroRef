@@ -23,7 +23,14 @@ function love.conf(t)
     -- value and palette color actually renders -- if anything reads
     -- noticeably off (too washed out/too dark) after this, it's a palette
     -- value to retune, not a sign this should go back to false.
-    t.graphics.gammacorrect = true      -- Enable gamma-correct rendering, when supported by the system (boolean)
+    -- LÖVE 12 (the iOS build) moved this under t.graphics; LÖVE 11.x (the
+    -- Windows desktop install) only has the top-level t.gammacorrect and no
+    -- t.graphics table at all, so indexing it there crashes boot.
+    if t.graphics then
+        t.graphics.gammacorrect = true  -- Enable gamma-correct rendering, when supported by the system (boolean)
+    else
+        t.gammacorrect = true
+    end
 
     t.window.title = "AeroRef"            -- The window title (string)
     t.window.icon = nil   -- Filepath to an image to use as the window's icon (string)
