@@ -13,6 +13,10 @@
 
 globApp.objects.rotaryKnobs = {}
 
+-- Per-page cache for gdsGui_rotaryKnob_draw -- see
+-- gdsGui_general_widgetsForPage's own comment.
+local _rotaryKnobPageCache = {}
+
 --------------------------------------------------------------------------------
 -- PRIVATE CONSTANTS
 --------------------------------------------------------------------------------
@@ -293,8 +297,7 @@ end
 
 
 function gdsGui_rotaryKnob_draw(pageName)
-    for _, knob in ipairs(globApp.objects.rotaryKnobs) do
-        if knob.page ~= pageName then goto continue end
+    for _, knob in ipairs(gdsGui_general_widgetsForPage(_rotaryKnobPageCache, globApp.objects.rotaryKnobs, pageName)) do
         if knob.ownerContainer      then goto continue end
 
         -- Outer (or only) knob

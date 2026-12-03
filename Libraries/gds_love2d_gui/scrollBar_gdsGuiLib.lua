@@ -75,6 +75,10 @@ end
 -- scrollbars = {}
 globApp.objects.scrollBars = {}
 
+-- Per-page cache for gdsGui_scrollBar_draw -- see
+-- gdsGui_general_widgetsForPage's own comment.
+local _scrollBarPageCache = {}
+
 function gdsGui_scrollBar_create (id, strgPage, x, y, width, height, anchorPoint, visibleValues, totalValues, dataRelativePosition, sbType, sbOrientation, scrollSpeed, callback, assets, hapticEnabled, containerName)
 
 	local t = {}
@@ -470,8 +474,8 @@ end
 
 
 function gdsGui_scrollBar_draw (pageName)
-	for i,x in ipairs(globApp.objects.scrollBars) do --[[runs continuously]]
-			if x.page == pageName and not x.ownerContainer then
+	for i,x in ipairs(gdsGui_general_widgetsForPage(_scrollBarPageCache, globApp.objects.scrollBars, pageName)) do --[[runs continuously]]
+			if not x.ownerContainer then
 				if x.bar.position ~= dataRelativePosition and dataRelativePosition ~= nil then
 					if x.type == "independent" then
 						gdsGui_scrollBar_updatePosition (x, x.bar.position)

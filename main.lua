@@ -264,6 +264,21 @@ _canvasLoadedSystemId = nil
 -- same 200-top-level-local ceiling.
 _lastSchematicFlowPage = nil
 
+-- Set by _importAircraftFile the moment a file import actually happens, this
+-- boot -- checked by _performColdBootSchematicResume (see its own comment
+-- and _coldBootResumePending below) so an "Open In AeroRef"/share-sheet cold
+-- launch (SDL turns that into love.filedropped -- see its own comment above
+-- _importAircraftFile) always wins over just resuming whichever page the
+-- app happened to be on when it was last backgrounded/quit, instead of the
+-- two racing to decide where the user actually lands.
+_fileImportedThisBoot = false
+
+-- Set once by love.load(), consumed on love.update's very first tick -- see
+-- _performColdBootSchematicResume's own comment for why the decision is
+-- deferred by exactly one frame instead of being made synchronously inside
+-- love.load() itself.
+_coldBootResumePending = false
+
 -------------------------------------------------------------------------------
 -- HELPER FUNCTIONS
 -------------------------------------------------------------------------------
@@ -2241,6 +2256,16 @@ local CANVAS_BACKGROUND_BY_TYPE = {
 }
 local CANVAS_BACKGROUND_DEFAULT = "Sprites/bg_schematicCanvas.png"
 
+-- POWERPLANT's own full-canvas watermark (a turbofan side profile, inlet
+-- left / exhaust right) replaces the aircraft-type art entirely while that
+-- system is open, and is the ONLY background layer available there -- see
+-- _applySchematicBackgrounds and _openBackgroundMenu below, both of which
+-- branch on systemType == POWERPLANT_SYSTEM_TYPE. Global, not local: this
+-- file is already at Lua's 200-top-level-local ceiling (see
+-- _LEARN_SCHEMATIC_RAW's own comment on the same constraint).
+POWERPLANT_SYSTEM_TYPE = "POWERPLANT"
+POWERPLANT_CANVAS_BACKGROUND = "Sprites/bg_schematicCanvas_powerplant.png"
+
 local function _canvasBackgroundPath(aircraft)
     return (aircraft and CANVAS_BACKGROUND_BY_TYPE[aircraft.thumbnail]) or CANVAS_BACKGROUND_DEFAULT
 end
@@ -2263,7 +2288,8 @@ end
 -- this toggle existed) so each aircraft remembers its own choice, same as
 -- its thumbnail/type. Global, not local: this file is already at Lua's
 -- 200-top-level-local ceiling (see _LEARN_SCHEMATIC_RAW's own comment on
--- the same constraint).
+-- the same constraint). Not used at all while a POWERPLANT system is open --
+-- see _applySchematicBackgrounds.
 _BACKGROUND_LAYERS = {
     { label = "AIRCRAFT",   field = "bgAircraft", path = nil,
         setter = "gdsGui_schematic_setBackgroundImage" },
@@ -2282,9 +2308,23 @@ _BACKGROUND_LAYERS = {
 -- existed), off clears it (nil). aircraft nil (no aircraft open yet, e.g.
 -- at startup before one's chosen) reads as every layer on, same as a
 -- brand-new/legacy aircraft record with no flags saved yet — matching the
--- look this app had before the BACKGROUND tool existed. Global, not local:
--- see _BACKGROUND_LAYERS' own comment.
-function _applySchematicBackgrounds(aircraft)
+-- look this app had before the BACKGROUND tool existed. sys (the system
+-- currently loaded into mainCanvas, if any — see _openSystemIntoCanvas)
+-- overrides all of that when it's POWERPLANT: ASU/GPU/FUEL TRUCK don't apply
+-- to an engine schematic, so those three are forced off, and the full-canvas
+-- layer becomes POWERPLANT_CANVAS_BACKGROUND gated by the system's own
+-- bgEngine flag instead of the aircraft's bgAircraft/type art — the user
+-- gets a straight choice between the engine background or no background.
+-- Global, not local: see _BACKGROUND_LAYERS' own comment.
+function _applySchematicBackgrounds(aircraft, sys)
+    if sys and sys.systemType == POWERPLANT_SYSTEM_TYPE then
+        local on = sys.bgEngine ~= false
+        gdsGui_schematic_setBackgroundImage("mainCanvas", on and POWERPLANT_CANVAS_BACKGROUND or nil)
+        gdsGui_schematic_setCornerBackgroundImage("mainCanvas", nil)
+        gdsGui_schematic_setCornerRightBackgroundImage("mainCanvas", nil)
+        gdsGui_schematic_setCornerTopRightBackgroundImage("mainCanvas", nil)
+        return
+    end
     for _, layer in ipairs(_BACKGROUND_LAYERS) do
         local on = not aircraft or aircraft[layer.field] ~= false
         local path = on and (layer.path or _canvasBackgroundPath(aircraft)) or nil
@@ -2872,6 +2912,12 @@ local function _verifyAndRepairSchematicStore(store)
             sys.controls     = sys.controls     or {}
             sys.annunciators = sys.annunciators or {}
             sys.snapshots    = sys.snapshots    or {}
+            -- Nil-guarded default for the BACKGROUND tool's POWERPLANT-only
+            -- ENGINE switch (see _applySchematicBackgrounds) — true so a
+            -- POWERPLANT system saved before this background existed shows
+            -- it by default, same convention as aircraft.bgAircraft etc.
+            -- just above.
+            if sys.bgEngine == nil then sys.bgEngine = true end
             local sysLabel = sys.name or sys.id or "?"
             local conversionsBefore = #conversions
             -- Guarded: a malformed record in one system must not stop the app
@@ -5394,7 +5440,7 @@ local function _openSystemIntoCanvas(systemId, mode)
     -- elements/wires/controls back in if "undo" were used right after this.
     gdsGui_schematic_clearUndo("mainCanvas")
     _clearMainCanvas()
-    _applySchematicBackgrounds(_findCurrentAircraft())
+    _applySchematicBackgrounds(_findCurrentAircraft(), sys)
     -- Every value handed to the library is deep-copied off of sys's own
     -- tables (see _deepCopyTable) so mainCanvas never ends up aliasing the
     -- stored record it was just loaded from.
@@ -6396,9 +6442,18 @@ end
 -- gdsGui_schematic_openMenu's own toggleStates comment). No aircraft open
 -- (shouldn't happen — the dock only exists once one is) reads every switch
 -- as on, matching _applySchematicBackgrounds' own nil-aircraft default.
--- Global, not local: see _BACKGROUND_LAYERS' own comment.
+-- POWERPLANT collapses this to a single ENGINE switch instead — see
+-- _applySchematicBackgrounds' own POWERPLANT branch for why ASU/GPU/FUEL
+-- TRUCK aren't offered there at all. Global, not local: see
+-- _BACKGROUND_LAYERS' own comment.
 function _openBackgroundMenu(canvasName)
     local aircraft = _findCurrentAircraft()
+    local sys = schematicStore and _findSystem(schematicStore.currentSystemId)
+    if sys and sys.systemType == POWERPLANT_SYSTEM_TYPE then
+        gdsGui_schematic_openMenu(canvasName, "SHOW ON CANVAS", {"ENGINE"}, "schematicBackgroundToggled",
+            nil, nil, nil, {sys.bgEngine ~= false})
+        return
+    end
     local labels, states = {}, {}
     for _, layer in ipairs(_BACKGROUND_LAYERS) do
         table.insert(labels, layer.label)
@@ -6412,13 +6467,22 @@ end
 -- the flipped layer onto the current aircraft and re-applies all four to
 -- mainCanvas for an immediate live preview (cheap: four nil checks and at
 -- most four image lookups, not worth special-casing to just the one that
--- changed).
+-- changed). POWERPLANT's single ENGINE switch persists onto the system
+-- itself (bgEngine) instead of the aircraft, same branch as
+-- _applySchematicBackgrounds/_openBackgroundMenu.
 function schematicBackgroundToggled(canvasName, index, optionText, newState)
     local aircraft = _findCurrentAircraft()
+    local sys = schematicStore and _findSystem(schematicStore.currentSystemId)
+    if sys and sys.systemType == POWERPLANT_SYSTEM_TYPE then
+        sys.bgEngine = newState
+        _applySchematicBackgrounds(aircraft, sys)
+        _saveSchematicStore()
+        return
+    end
     local layer = _BACKGROUND_LAYERS[index]
     if not aircraft or not layer then return end
     aircraft[layer.field] = newState
-    _applySchematicBackgrounds(aircraft)
+    _applySchematicBackgrounds(aircraft, sys)
     _saveSchematicStore()
 end
 
@@ -6812,11 +6876,22 @@ function _importAircraftFile(fileName)
     imported.isDemo = nil
     imported.id = gdsGui_saveLoad_createIdNumber(schematicStore.aircraft, "id", 17)
     imported.modifiedAt = os.date("%Y-%m-%d %H:%M:%S")
+    -- See _fileImportedThisBoot's own comment -- a same-boot cold-launch
+    -- import (love.filedropped, dispatched before love.update's first tick)
+    -- needs this set before that tick's deferred resume check runs.
+    _fileImportedThisBoot = true
     table.insert(schematicStore.aircraft, 1, imported)
     _saveSchematicStore()
     _refreshSchematicHomeAvailability()
     gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
-    gdsGui_choiceMenu_open("Imported \"" .. imported.name .. "\" -- open MY AIRCRAFT to see it.", {"OK"}, nil, nil)
+    -- Land directly on the new aircraft's systems gallery, same as tapping
+    -- OPEN AIRCRAFT on an existing one (schematicAircraftActionChosen above)
+    -- -- whether this import came from the IMPORT tile, the native iOS
+    -- picker, or an "Open In AeroRef"/share-sheet/drag-and-drop handoff
+    -- (love.filedropped), the point of opening a .aeroref file is to see
+    -- the aircraft it describes, not to go find it in a gallery afterward.
+    schematicStore.currentAircraftId = imported.id
+    navGoToAircraftSystems()
 end
 
 -- Third way into _importAircraftFile, alongside the IMPORT tile's two paths
@@ -7007,6 +7082,7 @@ function schematicSystemGallerySelected(galleryName, systemId)
         id = id, name = _titleCase(systemId) .. " System", systemType = systemId,
         createdAt = now, modifiedAt = now,
         elements = {}, wires = {}, controls = {}, annunciators = {}, snapshots = {},
+        bgEngine = true,
     })
     _saveSchematicStore()
     _openSystemIntoCanvas(id, "design")
@@ -7428,6 +7504,67 @@ end
 -- dev menu. Returns page 4 (T&C) when settings were wiped, else page 3 (MainMenu).
 function gdsGui_dev_getLeaveDestPage()
     return (appSettings.tcAcceptedVersion ~= APP_VERSION) and 4 or 3
+end
+
+-- The cold-boot "resume straight back into the schematic flow" decision --
+-- see _coldBootResumePending's own comment for why love.load() only flags
+-- this instead of calling it directly, and love.update's own first-tick
+-- check below for where it actually gets called.
+-- No appSettings.schematicUnlocked check here any more (TODO.md §1):
+-- OXYGEN is free, so resuming straight back into the schematic flow
+-- shouldn't depend on ever having unlocked anything. Safe either way --
+-- every branch below lands on a gallery page, never straight into a
+-- system's live canvas, so a locked system stays behind its own gallery
+-- tile's entitlement gate.
+function _performColdBootSchematicResume()
+    local showTC = (appSettings.tcAcceptedVersion ~= APP_VERSION)
+    local lastSchematicPage = (not showTC) and appSettings.schematicLastPage
+
+    -- A cold boot never reopens straight into a specific system's canvas
+    -- (lastSchematicPage == "SystemSchematic") -- it lands on that system's
+    -- OWN aircraft's systems gallery instead, same as if lastSchematicPage
+    -- had been "SchematicManageGallery" to begin with. The user picks which
+    -- system to reopen from there; currentSystemId itself is left untouched
+    -- (still whatever system was last open, for every other "resume this
+    -- system" path that isn't a cold boot, e.g. navBackToSchematicHome).
+    local resumeAircraft = (lastSchematicPage == "SystemSchematic" or lastSchematicPage == "SchematicManageGallery")
+        and _findCurrentAircraft()
+
+    if resumeAircraft then
+        gdsGui_schematicGallery_setItems("manageGallery", _systemGalleryItems(resumeAircraft))
+        gdsGui_outputTxtBox_setText("schematicManage_pageTitle", _aircraftSystemsTitle(resumeAircraft))
+        _navSyncAll("SchematicManageGallery")
+        gdsGui_page_switch("LoadingSchematicManage", 11, 2, false)
+    elseif lastSchematicPage == "AircraftGallery" then
+        gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
+        _navSyncAll("AircraftGallery")
+        gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
+    elseif lastSchematicPage == "SchematicHome" and _schematicJustUpdatedNoSystemOpen then
+        -- Was sitting on the aircraft picker with no system ever opened, and
+        -- an update was just installed over the previous build — resume
+        -- into AircraftGallery instead (see _schematicJustUpdatedNoSystemOpen).
+        gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
+        _navSyncAll("AircraftGallery")
+        gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
+    elseif lastSchematicPage == "SchematicHome" then
+        _refreshSchematicHomeAvailability()
+        _navSyncAll("SchematicHome")
+        gdsGui_page_switch("LoadingSchematicHome", 9, 2, false)
+    else
+        _navSyncAll("MainMenu")
+        gdsGui_page_switch("IntialBooting", showTC and 4 or 3, 3, false)
+    end
+    -- This boot's resume decision is made exactly once, right above, no
+    -- matter which branch fired -- so _schematicJustUpdatedNoSystemOpen's
+    -- job is done the moment we get here. Clearing it unconditionally (not
+    -- just inside the branch that actually read it) matters because the
+    -- resumeAircraft/AircraftGallery branches above can each fire with the
+    -- flag still true (lastSchematicPage was SchematicManageGallery/
+    -- AircraftGallery, not SchematicHome, so they never check it) -- leaving
+    -- it set would make the first later navBackToSchematicHome() call this
+    -- session (e.g. the "<" back button) wrongly redirect to AircraftGallery
+    -- again instead of actually stepping up to SchematicHome.
+    _schematicJustUpdatedNoSystemOpen = false
 end
 
 -------------------------------------------------------------------------------
@@ -8772,63 +8909,17 @@ function love.load()
     -- nothing to initialise here — UNLESS this boot is resuming straight back
     -- into whichever schematic-flow page the user was actually looking at
     -- when the app last quit or backgrounded (appSettings.schematicLastPage —
-    -- see _saveSchematicResumeState), in which case that page's own setup is
-    -- done right here before the very first page switch below ever lands on
-    -- MainMenu at all.
-    -- No appSettings.schematicUnlocked check here any more (TODO.md §1):
-    -- OXYGEN is free, so resuming straight back into the schematic flow
-    -- shouldn't depend on ever having unlocked anything. Safe either way --
-    -- every branch below lands on a gallery page, never straight into a
-    -- system's live canvas (see this block's own comment above), so a
-    -- locked system stays behind its own gallery tile's entitlement gate.
-    local showTC = (appSettings.tcAcceptedVersion ~= APP_VERSION)
-    local lastSchematicPage = (not showTC) and appSettings.schematicLastPage
-
-    -- A cold boot never reopens straight into a specific system's canvas
-    -- (lastSchematicPage == "SystemSchematic") -- it lands on that system's
-    -- OWN aircraft's systems gallery instead, same as if lastSchematicPage
-    -- had been "SchematicManageGallery" to begin with. The user picks which
-    -- system to reopen from there; currentSystemId itself is left untouched
-    -- (still whatever system was last open, for every other "resume this
-    -- system" path that isn't a cold boot, e.g. navBackToSchematicHome).
-    local resumeAircraft = (lastSchematicPage == "SystemSchematic" or lastSchematicPage == "SchematicManageGallery")
-        and _findCurrentAircraft()
-
-    if resumeAircraft then
-        gdsGui_schematicGallery_setItems("manageGallery", _systemGalleryItems(resumeAircraft))
-        gdsGui_outputTxtBox_setText("schematicManage_pageTitle", _aircraftSystemsTitle(resumeAircraft))
-        _navSyncAll("SchematicManageGallery")
-        gdsGui_page_switch("LoadingSchematicManage", 11, 2, false)
-    elseif lastSchematicPage == "AircraftGallery" then
-        gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
-        _navSyncAll("AircraftGallery")
-        gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
-    elseif lastSchematicPage == "SchematicHome" and _schematicJustUpdatedNoSystemOpen then
-        -- Was sitting on the aircraft picker with no system ever opened, and
-        -- an update was just installed over the previous build — resume
-        -- into AircraftGallery instead (see _schematicJustUpdatedNoSystemOpen).
-        gdsGui_schematicGallery_setItems("aircraftGallery", _aircraftGalleryItems())
-        _navSyncAll("AircraftGallery")
-        gdsGui_page_switch("LoadingAircraftGallery", 12, 2, false)
-    elseif lastSchematicPage == "SchematicHome" then
-        _refreshSchematicHomeAvailability()
-        _navSyncAll("SchematicHome")
-        gdsGui_page_switch("LoadingSchematicHome", 9, 2, false)
-    else
-        _navSyncAll("MainMenu")
-        gdsGui_page_switch("IntialBooting", showTC and 4 or 3, 3, false)
-    end
-    -- This boot's resume decision is made exactly once, right above, no
-    -- matter which branch fired -- so _schematicJustUpdatedNoSystemOpen's
-    -- job is done the moment we get here. Clearing it unconditionally (not
-    -- just inside the branch that actually read it) matters because the
-    -- resumeAircraft/AircraftGallery branches above can each fire with the
-    -- flag still true (lastSchematicPage was SchematicManageGallery/
-    -- AircraftGallery, not SchematicHome, so they never check it) -- leaving
-    -- it set would make the first later navBackToSchematicHome() call this
-    -- session (e.g. the "<" back button) wrongly redirect to AircraftGallery
-    -- again instead of actually stepping up to SchematicHome.
-    _schematicJustUpdatedNoSystemOpen = false
+    -- see _saveSchematicResumeState). That decision (_performColdBootSchematicResume
+    -- below) is deferred to love.update's very first tick rather than made
+    -- right here: a cold launch via "Open In AeroRef"/share-sheet (SDL turns
+    -- that into love.filedropped -- see its own comment above
+    -- _importAircraftFile) only reaches this Lua code once the engine starts
+    -- pumping events, which happens AFTER love.load() returns but BEFORE
+    -- love.update's first call -- so deciding synchronously here would race
+    -- the import and, since both ultimately land on a schematic-flow page,
+    -- sometimes lose to it. _fileImportedThisBoot (set by _importAircraftFile)
+    -- is how the deferred check tells the two apart.
+    _coldBootResumePending = true
 
     -- Initialize starting time
     timer.t = 0
@@ -8924,6 +9015,17 @@ function _fluidTick(dt)
 end
 
 function love.update(dt)
+    -- Consumed exactly once, on the very first tick -- see
+    -- _coldBootResumePending/_fileImportedThisBoot's own comments. By this
+    -- point the engine has already pumped this frame's events (including a
+    -- love.filedropped from a cold "Open In AeroRef" launch, if any), so
+    -- _fileImportedThisBoot is reliably set before this check runs.
+    if _coldBootResumePending then
+        _coldBootResumePending = false
+        if not _fileImportedThisBoot then
+            _performColdBootSchematicResume()
+        end
+    end
     _fluidTick(dt)
     -- Catches up any schematic save _requestSchematicSave() deferred (see its
     -- own comment) once the throttle window elapses, even if no further edit
@@ -8946,12 +9048,20 @@ function love.update(dt)
         end
     end
 
-    -- Update UTC clock header label only when the minute changes
-    utc = os.date("!*t")
-    if utc.min ~= lastUtcMin then
-        lastUtcMin = utc.min
-        gdsGui_outputTxtBox_setText("mainMenu_utcHeader",
-            string.format("%02d%02d UTC", utc.hour, utc.min))
+    -- Update UTC clock header label only when the minute changes. os.date
+    -- itself (a string-format parse + table allocation) is throttled to
+    -- roughly once a second rather than called on every single frame --
+    -- the label only ever needs minute resolution, so checking far more
+    -- often than that just burns cycles for the same result.
+    _utcCheckElapsed = (_utcCheckElapsed or 1) + dt
+    if _utcCheckElapsed >= 1 then
+        _utcCheckElapsed = 0
+        utc = os.date("!*t")
+        if utc.min ~= lastUtcMin then
+            lastUtcMin = utc.min
+            gdsGui_outputTxtBox_setText("mainMenu_utcHeader",
+                string.format("%02d%02d UTC", utc.hour, utc.min))
+        end
     end
 
     if timer.t ~= _prevTimerT or timer.mode ~= _prevTimerMode then

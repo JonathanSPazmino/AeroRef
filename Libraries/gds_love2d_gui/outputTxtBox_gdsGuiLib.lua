@@ -4,6 +4,10 @@
 -----------------------------------------------------------------
 globApp.objects.outputTextBox = {}
 
+-- Per-page cache for gdsGui_outputTxtBox_draw -- see
+-- gdsGui_general_widgetsForPage's own comment.
+local _outputTxtBoxPageCache = {}
+
 -- ---------------------------------------------------------------------------
 --  MOMENTUM SCROLL PHYSICS CONSTANTS
 -- ---------------------------------------------------------------------------
@@ -503,8 +507,8 @@ end
 -- ---------------------------------------------------------------------------
 
 function gdsGui_outputTxtBox_draw (pg)
-	for _, t in ipairs(globApp.objects.outputTextBox) do
-		if t.page == pg and not t.ownerContainer and t.state == 1 then
+	for _, t in ipairs(gdsGui_general_widgetsForPage(_outputTxtBoxPageCache, globApp.objects.outputTextBox, pg)) do
+		if not t.ownerContainer and t.state == 1 then
 			gdsGui_outputTxtBox_drawSingle(t, nil)
 		end
 	end

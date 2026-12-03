@@ -11,6 +11,10 @@
 
 globApp.objects.buttons = {}
 
+-- Per-page cache for gdsGui_button_draw -- see
+-- gdsGui_general_widgetsForPage's own comment.
+local _buttonPageCache = {}
+
 --------------------------------------------------------------------------------
 -- PRIVATE HELPER FUNCTIONS
 --------------------------------------------------------------------------------
@@ -191,8 +195,8 @@ end
 ]]
 function gdsGui_button_draw(pageName)
     love.graphics.setColor(1, 1, 1, 1)
-    for _, button in ipairs(globApp.objects.buttons) do
-        if button.page == pageName and not button.ownerContainer and not button.hidden then
+    for _, button in ipairs(gdsGui_general_widgetsForPage(_buttonPageCache, globApp.objects.buttons, pageName)) do
+        if not button.ownerContainer and not button.hidden then
             local imageToDraw = button.images[button.state]
             if imageToDraw then
                 if button.floatingShadow then

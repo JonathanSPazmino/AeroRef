@@ -506,7 +506,8 @@ function gdsGui_table_draw (pageName)
 							love.graphics.rectangle("line", cells.x, cells.y, cells.width, cells.height)
 
 							love.graphics.setColor(1, 1, 1, 1)
-							love.graphics.printf(cells.content, cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05), (cells.width * 0.95), "center")
+							love.graphics.draw(_tableCellText(cells, x.fonts.cells.font, cells.width * 0.95),
+								cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05))
 
 						elseif cells.focused == true then
 
@@ -514,7 +515,8 @@ function gdsGui_table_draw (pageName)
 							love.graphics.rectangle("fill", cells.x, cells.y, cells.width, cells.height)
 
 							love.graphics.setColor(1, 0, 0, 1)
-							love.graphics.printf(cells.content, cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05), (cells.width * 0.95), "center")
+							love.graphics.draw(_tableCellText(cells, x.fonts.cells.font, cells.width * 0.95),
+								cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05))
 
 						end
 
@@ -540,7 +542,8 @@ function gdsGui_table_draw (pageName)
 						love.graphics.rectangle("fill", cells.x, cells.y, cells.width, cells.height)
 
 						love.graphics.setColor(0, 1, 0, 1)
-						love.graphics.printf(cells.content, cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05), (cells.width * 0.95), "center")
+						love.graphics.draw(_tableCellText(cells, x.fonts.headers.font, cells.width * 0.95),
+							cells.x + (cells.width * 0.05), cells.y + (cells.height * 0.05))
 
 					end
 					
@@ -609,6 +612,29 @@ function gdsGui_table_draw (pageName)
 		-- end
 	
 	-- end	
+end
+
+-- A cell's wrapped/centered text, cached as a love.graphics.Text object
+-- instead of re-wrapping/measuring the same string via love.graphics.printf
+-- every single draw call. Safe to cache with no invalidation check at all:
+-- a cell's .content/.width (and the table's own fonts.*.font) are only ever
+-- set once, at TableCell_create below -- nothing in this file mutates them
+-- on an existing cell object afterward, a resize/sort/filter always builds
+-- a brand new cells array instead (see determineSizeOfArray's callers) --
+-- so a cached Text object can never go stale underneath its own cell.
+-- Color isn't baked in: like any drawable, a Text object is tinted by
+-- whatever love.graphics.setColor is active when it's actually drawn, so
+-- the same cached object still works for both the focused (red-on-green)
+-- and unfocused (white-on-dark) look.
+local function _tableCellText(cells, font, wrapWidth)
+	local cache = cells._textCache
+	if cache and cache.font == font and cache.wrapWidth == wrapWidth then
+		return cache.text
+	end
+	local text = love.graphics.newText(font)
+	text:setf(cells.content, wrapWidth, "center")
+	cells._textCache = { font = font, wrapWidth = wrapWidth, text = text }
+	return text
 end
 
 TableCell_create = function (name, x, y, width, height, myRow, myCollumn, content, scrollable, addTo, recordID)

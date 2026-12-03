@@ -190,6 +190,33 @@ function gdsGui_update (dt)
 end
 
 
+-- Returns the subset of `list` (one of globApp.objects.buttons/
+-- outputTextBox/scrollBars/rotaryKnobs) whose .page == pageName, cached per
+-- (cacheTable, pageName) pair and rebuilt only when `list` has grown since
+-- that cached subset was built. Every one of those lists is actually
+-- populated once at app startup and never added to again afterward, so in
+-- practice this scan runs exactly once per page the user ever visits, not
+-- once per frame -- but keying the cache off #list (rather than just
+-- assuming that staticness) keeps it correct even if a widget is ever
+-- created after load, at the cost of one harmless rebuild.
+-- cacheTable: a table private to the calling draw function (a module-level
+-- local there, e.g. "local _buttonPageCache = {}"), so each widget type
+-- keeps its own cache.
+function gdsGui_general_widgetsForPage(cacheTable, list, pageName)
+	local entry = cacheTable[pageName]
+	if entry and entry.sourceLen == #list then
+		return entry.items
+	end
+	local items = {}
+	for _, item in ipairs(list) do
+		if item.page == pageName then
+			table.insert(items, item)
+		end
+	end
+	cacheTable[pageName] = { sourceLen = #list, items = items }
+	return items
+end
+
 function gdsGui_draw ()
 
 	gdsGui_page_loadingDraw ()

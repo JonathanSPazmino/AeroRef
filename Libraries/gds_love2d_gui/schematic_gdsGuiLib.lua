@@ -2179,7 +2179,13 @@ end
 -- port reads as "part of the tank"), or the theme's plain text color
 -- (black/white per light/dark) in design mode, where there's no fluid state
 -- to show and the ports instead read as plain editable markers.
-function _shapePoly.drawPorts(canvas, e)
+-- signature: this frame's already-computed gdsGui_schematic_computeSignature
+-- result (see gdsGui_schematic_draw's own comment on why it's computed once
+-- per canvas per frame and threaded through every draw call) -- optional
+-- (resolveDisplayColor falls back to computing it fresh when omitted, e.g.
+-- a caller outside the main draw loop), but every caller INSIDE that loop
+-- should pass it, same as every other per-entity color resolve there.
+function _shapePoly.drawPorts(canvas, e, signature)
     if not _shapePoly.allowed(canvas, e) then return end
     local radius = math.max(2.5, math.min(6, canvas.zoom))
     local pending = canvas.pendingPort
@@ -2188,7 +2194,7 @@ function _shapePoly.drawPorts(canvas, e)
     local ringR, ringG, ringB = isLight and 0.55 or 1, isLight and 0.55 or 1, isLight and 0.55 or 1
     local fillR, fillG, fillB, fillA
     if canvas.mode == "control" then
-        fillR, fillG, fillB, fillA = gdsGui_schematic_resolveDisplayColor(canvas.name, "element", e.id)
+        fillR, fillG, fillB, fillA = gdsGui_schematic_resolveDisplayColor(canvas.name, "element", e.id, signature)
     else
         fillR, fillG, fillB, fillA = isLight and 0 or 1, isLight and 0 or 1, isLight and 0 or 1, 1
     end
@@ -7010,13 +7016,39 @@ end
 -- doesn't fade with zoom, and sits inside the element's real outline, shrinking and
 -- then dropping its last lines to do so. It's outlined rather than backed by a box,
 -- so it reads over the filled and empty parts of a tank without hiding the level.
+-- Constant -- the 4 one-pixel offsets drawCenterText below stamps the text
+-- at (behind the real, on-top draw) to fake an outline. Built once here
+-- instead of as a fresh table literal every call: unlike fitCenterText's
+-- result, this never varies with the text, the element, or the canvas, so
+-- there's nothing to invalidate. Global, not local: this file is already
+-- at Lua's 200-top-level-local ceiling (see _glow/_menuBackdrop/_colorBlend
+-- above, all global for the same reason).
+_CENTER_TEXT_OUTLINE_OFFSETS = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
+
 function _shapePoly.drawCenterText(canvas, e)
     local fn = canvas.elementCenterText and _G[canvas.elementCenterText]
     local text = fn and fn(canvas.name, e.id)
     if not text then return end
     local font = globApp.appFont or love.graphics.getFont()
-    local lines = {}
-    for line in text:gmatch("[^\n]+") do lines[#lines + 1] = line end
+    -- The split-by-line array depends only on `text` itself (never on the
+    -- element's position/rotation or the canvas's pan/zoom), so it's cached
+    -- directly on the entity -- same "lives on the entity table itself"
+    -- convention entity._colorBlend/pendingColor/predictedColor already use
+    -- -- and only rebuilt when the text actually changed since last frame,
+    -- same idiom outputTxtBox's own dirty-flag rendering uses for its text.
+    -- fitCenterText's OWN result still has to be recomputed every call
+    -- below regardless (it depends on the canvas's current pan/zoom too,
+    -- which can change every frame during a gesture even with this exact
+    -- same text), so only the cheap gmatch split is worth memoizing here.
+    local cache = e._centerTextLinesCache
+    local lines
+    if cache and cache.text == text then
+        lines = cache.lines
+    else
+        lines = {}
+        for line in text:gmatch("[^\n]+") do lines[#lines + 1] = line end
+        e._centerTextLinesCache = { text = text, lines = lines }
+    end
     local count, scale, textW = _shapePoly.fitCenterText(canvas, e, lines, font)
     if not count then return end
     local shown = table.concat(lines, "\n", 1, count)
@@ -7024,7 +7056,7 @@ function _shapePoly.drawCenterText(canvas, e)
     local x, y = centerX - textW * scale / 2, centerY - count * font:getHeight() * scale / 2
     love.graphics.setFont(font)
     love.graphics.setColor(0, 0, 0, 1)
-    for _, offset in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
+    for _, offset in ipairs(_CENTER_TEXT_OUTLINE_OFFSETS) do
         love.graphics.printf(shown, x + offset[1], y + offset[2], textW, "center", 0, scale, scale)
     end
     love.graphics.setColor(1, 1, 1, 1)
@@ -7187,7 +7219,7 @@ local function _drawElement(canvas, e, signature)
     -- below the box as it actually sits rotated).
     local fex, fey, few, feh = _elementFootprintRect(canvas, e)
     _shapePoly.drawCenterText(canvas, e)
-    _shapePoly.drawPorts(canvas, e)
+    _shapePoly.drawPorts(canvas, e, signature)
     -- Flagged by gdsGui_schematic_moved's "element"/"control" dragKind
     -- branches as the specific obstacle a relocation drag is currently
     -- pushing into (via _footprintOverlapsAnother's 2nd return value) —
