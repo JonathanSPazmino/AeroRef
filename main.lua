@@ -429,7 +429,9 @@ local _LEARN_SETTINGS_RAW = {
 -- work exactly as well through a global.
 _LEARN_SCHEMATIC_RAW = {
     {text="WHAT IT IS", sub=true},
-    {text="The System Schematics tool lets you draw a simplified wiring/plumbing diagram for any aircraft system — electrical, hydraulic, fuel, bleed air, or pressurization — out of a small shared set of building blocks, then simulate it and paint what's live.\n"},
+    {text="The System Schematics tool lets you draw a simplified wiring/plumbing diagram for an aircraft system — electrical, hydraulic, fuel, oxygen, and more — out of a small shared set of building blocks, then simulate it and paint what's live.\n"},
+    {text="AIRCRAFT", sub=true},
+    {text="Each aircraft you create holds its own set of systems. From the AIRCRAFT screen: start a new aircraft, reopen one you already have, or import one exported from another device.\n"},
     {text="SOURCE", sub=true},
     {text="Where power, pressure, or flow originates — a battery, generator, pump, or fuel tank. Some sources are always on once placed (a battery, a fuel tank); others are switched by the pilot (a generator, a pump switch).\n"},
     {text="PATH", sub=true},
@@ -442,6 +444,12 @@ _LEARN_SCHEMATIC_RAW = {
     {text="Where flow ends up and gets used — a light, motor, or engine.\n"},
     {text="INDEPENDENT SYSTEMS", sub=true},
     {text="Each system is modeled entirely on its own. A hydraulic schematic has no effect on, and no knowledge of, the electrical one — every system's wiring, switch positions, and captured snapshots are kept separate.\n"},
+    {text="FREE & PAID SYSTEMS", sub=true},
+    {text="OXYGEN is free on every aircraft. Every other system type is unlocked separately — buying one system type unlocks it for every aircraft you have, now and in the future; the rest stay locked until bought on their own.\n"},
+    {text="DEMO AIRCRAFT", sub=true},
+    {text="A built-in aircraft with every system type already wired up, free to open and simulate without buying anything, so you can try a system before deciding whether to unlock it. Its systems can be run but not edited or deleted.\n"},
+    {text="SHARE AN AIRCRAFT", sub=true},
+    {text="EXPORT AIRCRAFT, in an aircraft's action menu, saves it to a file you can share — e.g. through \"Open in AeroRef\" from the Files app. IMPORT, on the AIRCRAFT screen, brings an exported aircraft back in, on this device or another.\n"},
     {text="HOW IT LEARNS", sub=true},
     {text="Every time you CAPTURE a snapshot — the current switch/valve positions plus the colors you've painted to show what's live — the app studies it. After a few snapshots with different positions, it starts noticing patterns, e.g. \"this relay is closed exactly when that bus is powered and that switch is off,\" and turns a confirmed pattern into a rule it applies automatically from then on.\n"},
     {text="NEVER A GUESS", sub=true},
@@ -8330,14 +8338,17 @@ function love.load()
 
     -- TESTING (DEV ONLY) panel -- every row in it is dev/debug-only tooling
     -- (RESET APP, the demo-edit unlock, EXPORT/IMPORT DEMO AIRCRAFT), never
-    -- meant to ship. Gated on love.filesystem.isFused() -- false when
-    -- running from source (`love .`, during dev), true for a packaged
+    -- meant to ship. Normally gated on love.filesystem.isFused() -- false
+    -- when running from source (`love .`, during dev), true for a packaged
     -- build (TestFlight/App Store/an Xcode archive) -- same fused check
     -- _bakeDemoAircraftOverrides below already uses to tell the two apart.
-    -- Skipping container creation entirely (not just hiding the page) means
-    -- none of these widgets, or the import/export code paths they trigger,
-    -- are even reachable in a shipped build.
-    if not love.filesystem.isFused() then
+    --
+    -- TEMPORARY OVERRIDE: forced on even for fused builds, so this panel is
+    -- reachable from a TestFlight install for baking the DEMO AIRCRAFT on a
+    -- real device. REVERT to `if not love.filesystem.isFused() then` before
+    -- any real release build -- this panel (RESET APP included) must not
+    -- ship to end users.
+    if true then
     -- TEMPORARY (testing only — remove before release, along with
     -- resetAppForTesting() above): one-tap dev control that wipes every
     -- aircraft and re-locks every paid system, simulating a genuine first
@@ -8841,7 +8852,7 @@ function love.load()
     gdsGui_button_create("schematicHomeNew", "SchematicHome", "pushonoff",
         "Sprites/button_schematicHomeNew_pressed.png", "Sprites/button_schematicHomeNew_released.png",
         "Sprites/button_schematicHomeNew_deactivated.png",
-        0.5, 0.40, "CC", schHomeBtnW, schHomeBtnH,
+        0.5, 0.30, "CC", schHomeBtnW, schHomeBtnH,
         "schematicHomeNewPressed", globApp.BUTTON_STATES.RELEASED, true, nil
     )
     -- Single consolidated entry point for every saved aircraft: opening it,
@@ -8851,7 +8862,7 @@ function love.load()
     gdsGui_button_create("schematicHomeMyAircraft", "SchematicHome", "pushonoff",
         "Sprites/button_schematicHomeLoad_pressed.png", "Sprites/button_schematicHomeLoad_released.png",
         "Sprites/button_schematicHomeLoad_deactivated.png",
-        0.5, 0.60, "CC", schHomeBtnW, schHomeBtnH,
+        0.5, 0.50, "CC", schHomeBtnW, schHomeBtnH,
         "schematicHomeMyAircraftPressed",
         (#schematicStore.aircraft > 0) and globApp.BUTTON_STATES.RELEASED or globApp.BUTTON_STATES.DEACTIVATED,
         true, nil
@@ -8864,7 +8875,7 @@ function love.load()
     gdsGui_button_create("schematicHomeImport", "SchematicHome", "pushonoff",
         "Sprites/button_schematicHomeImport_pressed.png", "Sprites/button_schematicHomeImport_released.png",
         "Sprites/button_schematicHomeImport_deactivated.png",
-        0.5, 0.80, "CC", schHomeBtnW, schHomeBtnH,
+        0.5, 0.70, "CC", schHomeBtnW, schHomeBtnH,
         "schematicHomeImportPressed", globApp.BUTTON_STATES.RELEASED, true, nil
     )
 
@@ -9989,6 +10000,23 @@ function createSchematicPaywallObjects()
         14, "paywallPanel"
     )
 
+    -- BUY ALL SYSTEMS upsell -- an alternative to buying just the one
+    -- systemType the paywall was opened for (the Simulate Purchase footer
+    -- button below): unlocks every paid systemType at once, same "simulate,
+    -- no real payment" testing backdoor, for whoever would rather buy
+    -- everything up front at a discount than one system at a time. Sprite is
+    -- native 2:1 art like SchematicHome's own NEW/MY AIRCRAFT/IMPORT tiles --
+    -- height derived from width so it scales uniformly.
+    local buyAllBtnW = math.floor(globApp.safeScreenArea.w * 0.6)
+    local buyAllBtnH = math.floor(buyAllBtnW / 2)
+    gdsGui_button_create("paywallBuyAllSystems", thisPageName, "pushonoff",
+        "Sprites/button_paywallBuyAll_pressed.png", "Sprites/button_paywallBuyAll_released.png",
+        "Sprites/button_paywallBuyAll_deactivated.png",
+        hdrCX, _PAYWALL_PREVIEW_TOP + _PAYWALL_PREVIEW_HEIGHT + 16 + 160 + 16, "CT",
+        buyAllBtnW, buyAllBtnH,
+        "simulatePurchaseAllSystemsPressed", globApp.BUTTON_STATES.RELEASED, true, "paywallPanel"
+    )
+
     gdsGui_pageFooter_create("paywall_footer", thisPageName, pageFootH, {0.15, 0.15, 0.20, 1})
     gdsGui_button_create("paywallSimulatePurchase", thisPageName, "pushonoff",
         "Sprites/button_continue_pressed.png", "Sprites/button_continue_released.png",
@@ -10748,6 +10776,24 @@ function simulatePurchaseSchematic()
     -- happen) -- fall back to the old behavior rather than strand the user.
     _navSyncAll("SchematicHome")
     gdsGui_page_switch("LoadingSchematicHome", 9, 2, false)
+end
+
+-- BUY ALL SYSTEMS -20% -- the paywall's bundle upsell (createSchematicPaywallObjects's
+-- own "paywallBuyAllSystems" button), unlocking every paid systemType in one
+-- tap instead of just _paywallTargetSystemType. Still the same "simulate
+-- purchase, no real payment" testing backdoor unlockSystemTypeForTesting
+-- always was -- see its own comment -- just looped over _paidSystemTypes()
+-- rather than called once. Delegates to simulatePurchaseSchematic for the
+-- actual navigation (it re-unlocks _paywallTargetSystemType, which is
+-- already unlocked by the loop below -- harmless, same idempotent write
+-- unlockSystemTypeForTesting always was), so this lands in the exact same
+-- "straight into the system you were trying to open" place a single-system
+-- purchase would.
+function simulatePurchaseAllSystemsPressed()
+    for _, systemType in ipairs(_paidSystemTypes()) do
+        unlockSystemTypeForTesting(systemType)
+    end
+    simulatePurchaseSchematic()
 end
 
 function cancelSchematicPaywall()

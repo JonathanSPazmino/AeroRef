@@ -7,11 +7,12 @@ standalone purchase.
 **Pricing decision (locked in):**
 - Free tier: **OXYGEN system** — the simplest of all systems, chosen specifically for this
   role. Built (see §0) — catalog items, medium file, and signature shimmer/color all in place.
-- All other systems (ELECTRICAL, HYDRAULIC, FUEL, PNEUMATICS, PRESSURIZATION): paid, purchased
-  separately per system (à la carte) — buying one system type unlocks only that type, for any
-  current or future aircraft; every other paid system stays locked until bought on its own.
-  No bundle/flat-price-for-all option. Exact per-system price TBD — decided when the app is
-  ready to ship, not before.
+- All other systems: paid, purchased either separately per system (à la carte) — buying one
+  system type unlocks only that type, for any current or future aircraft — or as a bundle via
+  the paywall's own BUY ALL SYSTEMS 20% OFF! button (unlocks every paid systemType at once;
+  same "simulate, no real payment" testing backdoor as the single-system purchase, see
+  `simulatePurchaseAllSystemsPressed`, main.lua). Revises this doc's earlier "no bundle option"
+  call. Exact per-system/bundle price TBD — decided when the app is ready to ship, not before.
 
 ## 0. Build the OXYGEN system (new, free-tier anchor)
 - [x] Design its catalog: SOURCE (OXYGEN SOURCE, bottle/generator), PATH (MANIFOLD, reusing the
@@ -62,8 +63,9 @@ standalone purchase.
       out of sync with a real purchase once StoreKit exists (see the unchecked bullets below)
 - [ ] "Restore Purchases" button, and a launch-time StoreKit sync so a reinstall/new device recognizes
       prior purchases
-- [x] Decide bundle pricing (all 5 at a discount) vs. à la carte only — à la carte only, no
-      bundle (see pricing decision above); each paid system is its own separate purchase
+- [x] Decide bundle pricing (all systems at a discount) vs. à la carte only — both: à la carte
+      per-system purchase stays the default, and a 20%-off buy-all-systems bundle is now also
+      offered from the paywall (see pricing decision above)
 - [ ] Handle "already have a schematic in a system you no longer own" (refund, family-sharing revoke) —
       read-only fallback vs. hidden
 
