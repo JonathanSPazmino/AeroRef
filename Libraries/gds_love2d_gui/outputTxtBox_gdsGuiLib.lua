@@ -2,6 +2,8 @@
 --[[API = Menu labels Lybrary ]]
 
 -----------------------------------------------------------------
+local utf8 = require("utf8")  -- codepoint-safe truncation for "label" mode -- see _truncateTail
+
 globApp.objects.outputTextBox = {}
 
 -- Per-page cache for gdsGui_outputTxtBox_draw -- see
@@ -22,10 +24,71 @@ local BOUNCE_STOP_VEL  = 5.0    -- pixels/sec below which spring is considered s
 local BOTTOM_READ_THRESHOLD = 20  -- pixels from minOffset that counts as "read to bottom"
 local SB_WIDTH              = 10  -- width of the embedded scrollbar strip in pixels
 
+-- Apple's standard table/list content margin, in px. Text.width/.x used to
+-- derive from a flat 80%-of-frame cut (a proportional margin -- needlessly
+-- wide on a big box, needlessly tight on a small one); a fixed inset reads
+-- as a real iOS content margin regardless of the box's own size -- UNLESS
+-- the box itself is narrow enough that a flat 16px each side would eat an
+-- outsized fraction of it (found live: a 75px-wide two-line caption like
+-- "WIND\nSPD" started word-wrapping mid-word -- "WIN"/"D" -- once the fixed
+-- inset left it too little width for even the word "WIND" to fit).
+-- _contentInset below caps the inset at TEXT_INSET for a normal/wide box but
+-- scales it down for a narrow one, converging on the exact old 80%-of-frame
+-- margin once a box is narrow enough that the two formulas would otherwise
+-- disagree (frame.width <= TEXT_INSET*10) -- small captions get their old,
+-- already-fine proportional margin back; normal/wide boxes keep the new
+-- fixed one. Applied identically regardless of alignment (see
+-- tb.text.alignment below) -- only how text FLOWS within this column
+-- differs, not the column itself. Mirrored in container_gdsGuiLib.lua's
+-- three container-owned-textbox duplicates of this exact formula
+-- (_setObjDimensions/_initObjForContainer/_setObjX) -- keep both in lockstep.
+local TEXT_INSET = 16
+
+local function _contentInset(frameWidth)
+	return math.min(TEXT_INSET, frameWidth * 0.1)
+end
+
+-- ---------------------------------------------------------------------------
+--  TOUCH-TARGET / FADE CONSTANTS (see Libraries/gds_love2d_gui notes on the
+--  embedded scrollbar's touch-target sizing and iOS-style fade-at-rest)
+-- ---------------------------------------------------------------------------
+-- Apple HIG's minimum recommended tappable control size. On touch platforms
+-- this both pads the thumb's hit-test box (see _thumbHitRect) and floors its
+-- drawn height (see _updateScrollbarThumb) -- the drawn width (SB_WIDTH)
+-- deliberately stays thin either way, so a touch-friendly thumb doesn't cost
+-- any extra text-wrap width; only the invisible hit area grows.
+local TOUCH_TARGET_MIN  = 44
+local FADE_HOLD_SECONDS = 0.6   -- stays fully visible this long after scrolling stops
+local FADE_SECONDS      = 0.35  -- then fades out over this long, like UIScrollView's indicator
+
 
 -- ---------------------------------------------------------------------------
 --  PRIVATE HELPERS
 -- ---------------------------------------------------------------------------
+
+-- Touch platforms get the padded-hit-box/taller-floor/fade-at-rest treatment
+-- below; desktop keeps today's thin, always-visible, pixel-precise scrollbar
+-- (a mouse cursor doesn't need any of those accommodations). Shared with
+-- scrollBar/container_gdsGuiLib.lua -- see gdsGui_general_isTouchPlatform's
+-- own comment.
+local function _isTouchPlatform()
+	return gdsGui_general_isTouchPlatform()
+end
+
+-- Returns the thumb's hit-test rect (x, y, w, h) for gdsGui_outputTxtBox_
+-- scrollbarPressed: the drawn rect as-is on desktop, padded out symmetrically
+-- (centered on the drawn rect, never shrunk) toward a TOUCH_TARGET_MIN square
+-- on touch platforms. A thumb already taller/wider than that (a long piece
+-- of content's proportionally large thumb) gets zero padding on that axis --
+-- this only ever enlarges a hit box that would otherwise be too small.
+local function _thumbHitRect(sb)
+	if not _isTouchPlatform() then
+		return sb.thumb.x, sb.thumb.y, sb.thumb.w, sb.thumb.h
+	end
+	local padX = math.max(0, (TOUCH_TARGET_MIN - sb.thumb.w) / 2)
+	local padY = math.max(0, (TOUCH_TARGET_MIN - sb.thumb.h) / 2)
+	return sb.thumb.x - padX, sb.thumb.y - padY, sb.thumb.w + padX * 2, sb.thumb.h + padY * 2
+end
 
 -- Returns (minOffsetY, maxOffsetY) for tb.scroll.offsetY.
 -- maxOffset is always 0 (content at natural top position).
@@ -54,7 +117,11 @@ local function _updateScrollbarThumb(tb)
 	if not sb.visible then return end
 	local trackH    = sb.track.h
 	local proportion = tb.frame.height / tb.text.combinedTxtHeight
-	local thumbH    = math.max(math.floor(trackH * proportion), SB_WIDTH * 2)
+	-- Touch platforms floor the drawn thumb height at a real tap target
+	-- (TOUCH_TARGET_MIN); desktop keeps the old, tighter SB_WIDTH*2 floor --
+	-- a mouse can grab a 20px sliver precisely, a finger can't.
+	local thumbFloor = _isTouchPlatform() and TOUCH_TARGET_MIN or (SB_WIDTH * 2)
+	local thumbH    = math.max(math.floor(trackH * proportion), thumbFloor)
 	thumbH = math.min(thumbH, trackH)
 	local clampedOff  = math.max(minOff, math.min(0, tb.scroll.offsetY))
 	local scrollFrac  = clampedOff / minOff   -- 0=top, 1=bottom
@@ -72,8 +139,7 @@ local function _setupScrollbarGeometry(tb)
 	sb.x      = tb.frame.x + tb.frame.width   -- right edge of the text area
 	sb.y      = tb.frame.y
 	sb.height = tb.frame.height
-	local isDesktop = (globApp.OperatingSystem ~= "iOS" and globApp.OperatingSystem ~= "Android")
-	if isDesktop then
+	if not _isTouchPlatform() then
 		local btnH   = SB_WIDTH
 		sb.upBtn     = sb.upBtn   or {}
 		sb.downBtn   = sb.downBtn or {}
@@ -97,6 +163,14 @@ end
 -- Recomputes each line's screen Y from its natural (unscrolled) Y plus the
 -- current scroll offset, then refreshes isVisible.
 local function _apply_scroll_offset(tb)
+	-- "label" mode never scrolls (see gdsGui_outputTxtBox_create's own
+	-- comment) and _buildLines already hardcodes its one line's isVisible to
+	-- true -- re-running the paragraph-mode isTextInFrame test against it
+	-- here would wrongly flip a label invisible whenever its declared frame
+	-- height is a touch shorter than the font's own line height (e.g. a 16px
+	-- box with a 12pt font), even though nothing is actually scrolled.
+	if tb.mode == "label" then return end
+
 	-- Skip when neither the scroll offset nor the line layout has changed.
 	local sc = tb.scroll
 	local lineGen = tb.text._lineGen or 0
@@ -120,6 +194,38 @@ local function _apply_scroll_offset(tb)
 	_updateScrollbarThumb(tb)
 end
 
+-- Touch-only fade-at-rest, mirroring UIScrollView's own scroll-indicator
+-- behavior: fully visible while actively scrolled (content drag, momentum
+-- coasting/bouncing, or a thumb drag), held visible a moment after settling,
+-- then faded out -- rather than a thin bar sitting on screen permanently.
+-- Desktop's thumb stays at alpha=1 always (an always-visible, clickable
+-- scrollbar is the normal desktop convention, and there's no idle-fade
+-- expectation to match there). No-ops while the scrollbar isn't visible
+-- (nothing drawn to fade), but resets alpha to 1 so it reads as freshly
+-- visible -- not mid-fade -- the next time content overflows again.
+local function _updateScrollbarFade(tb, dt)
+	local sb = tb.scrollbar
+	if not sb then return end
+	if not _isTouchPlatform() then
+		sb.alpha = 1
+		return
+	end
+	if not sb.visible then
+		sb.alpha     = 1
+		sb.fadeTimer = 0
+		return
+	end
+	local isActive = tb.scroll.isDragging or sb.thumb.isDragging or tb.scroll.phase ~= "idle"
+	if isActive then
+		sb.fadeTimer = 0
+		sb.alpha     = 1
+	else
+		sb.fadeTimer = sb.fadeTimer + dt
+		local sinceHold = sb.fadeTimer - FADE_HOLD_SECONDS
+		sb.alpha = (sinceHold <= 0) and 1 or math.max(0, 1 - sinceHold / FADE_SECONDS)
+	end
+end
+
 
 -- ---------------------------------------------------------------------------
 --  TEXT SEGMENT HELPERS
@@ -138,10 +244,70 @@ local function _normalizeText(text, defaultColor)
 	return out
 end
 
+-- iOS's default UILabel truncation mark (lineBreakMode .byTruncatingTail) --
+-- a single-character ellipsis glyph, not three periods.
+local ELLIPSIS = "…"
+
+-- Truncates `text` from the tail, appending ELLIPSIS, so it fits within
+-- maxWidth -- "label" mode's alternative to wrapping/scrolling (see tb.mode
+-- below): a short, fixed-size piece of UI chrome (a title, a stat value, a
+-- row caption) reads better clipped with a trailing "…" at a constant font
+-- size than it would wrapped across lines or hidden behind a momentum-
+-- scrolled strip. Binary-searches the cut point over Unicode codepoints
+-- (not raw bytes -- a naive string.sub could otherwise split a multi-byte
+-- UTF-8 character, e.g. in "—"/smart-quote text) so it stays cheap even for
+-- a long input, and never emits a partial codepoint.
+local function _truncateTail(font, text, maxWidth)
+	if font:getWidth(text) <= maxWidth then return text end
+	local ellipsisW = font:getWidth(ELLIPSIS)
+	if ellipsisW > maxWidth then return ELLIPSIS end -- degenerate: box too narrow even for "…" alone
+
+	local n = utf8.len(text) or #text  -- byte length is still a safe fallback for invalid UTF-8
+	local function fitsAt(codepointCount)
+		if codepointCount == 0 then return true end
+		local cutByte = utf8.offset(text, codepointCount + 1)
+		if not cutByte then return true end -- invalid UTF-8 at this boundary; caller's binary search won't land here in practice
+		return font:getWidth(text:sub(1, cutByte - 1) .. ELLIPSIS) <= maxWidth
+	end
+
+	local lo, hi = 0, n
+	while lo < hi do
+		local mid = lo + math.ceil((hi - lo) / 2)
+		if fitsAt(mid) then lo = mid else hi = mid - 1 end
+	end
+	local cutByte = (lo == 0) and 0 or (utf8.offset(text, lo + 1) - 1)
+	return text:sub(1, cutByte) .. ELLIPSIS
+end
+
 -- Builds tb.text.lines from tb.text.text (string or segment table).
 -- Sets maxTextLineCount, combinedTxtHeight, and _lineGen.
 -- Requires tb.text.{font, width, height, x, baseY, color} to already be set.
 local function _buildLines(tb)
+	if tb.mode == "label" then
+		-- Single line, never wrapped: truncate instead (see _truncateTail).
+		-- Embedded newlines don't make sense for a one-line label -- folded
+		-- to spaces rather than left to force a second line via the font's
+		-- own newline handling.
+		local raw   = type(tb.text.text) == "string" and tb.text.text or tostring(tb.text.text)
+		local flat  = raw:gsub("\n", " ")
+		local shown = _truncateTail(tb.text.font, flat, tb.text.width)
+
+		tb.text.maxTextLineCount  = 1
+		tb.text.combinedTxtHeight = tb.text.height
+		tb.text._lineGen          = (tb.text._lineGen or 0) + 1
+		tb.text.lines = { {
+			text      = shown,
+			x         = tb.text.x,
+			width     = tb.text.width,
+			naturalY  = tb.text.baseY,
+			y         = tb.text.baseY,
+			height    = tb.text.height,
+			color     = tb.text.color,
+			isVisible = true,
+		} }
+		return
+	end
+
 	local segments = _normalizeText(tb.text.text, tb.text.color)
 	local allLines = {}
 	for _, seg in ipairs(segments) do
@@ -164,7 +330,6 @@ local function _buildLines(tb)
 		line.y         = line.naturalY
 		line.height    = tb.text.height
 		line.color     = item.color
-		line.alignement= "center"
 		line.isVisible = gdsGui_outputTxtBox_isTextInFrame(tb.frame, line)
 		tb.text.lines[i] = line
 	end
@@ -175,7 +340,18 @@ end
 --  CREATION
 -- ---------------------------------------------------------------------------
 
-function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, width, height, txtColor, text, fontSize, containerName)
+-- mode: nil/"paragraph" (default, unchanged) -- wraps across lines, scrolls
+-- (with the embedded scrollbar) when content overflows the declared height.
+-- "label" -- a new category for small, fixed-size chrome (a title, a stat
+-- value, a row caption) that should never wrap or scroll: exactly one line,
+-- truncated with a trailing "…" (iOS's own UILabel.lineBreakMode default,
+-- .byTruncatingTail) if it doesn't fit, at a constant font size. A label
+-- never needs the embedded scrollbar at all (nothing to scroll by
+-- construction), so it skips reserving SB_WIDTH from its own width entirely
+-- -- the full declared width goes to text, same as the scrollbar gutter-
+-- reservation already being scrollbar-presence-conditional elsewhere (see
+-- container_gdsGuiLib.lua's own `(obj.scrollbar and obj.scrollbar.width) or 0`).
+function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, width, height, txtColor, text, fontSize, containerName, alignment, mode)
 
 	local tb = {}
 
@@ -183,6 +359,7 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 		tb.objectType = "outputTextBox"
 		tb.page       = page
 		tb.type       = labelType
+		tb.mode       = mode or "paragraph"
 
 		tb.x           = x
 		tb.y           = y
@@ -193,10 +370,13 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 			                                     globApp.safeScreenArea.x, globApp.safeScreenArea.y,
 			                                     globApp.safeScreenArea.w, globApp.safeScreenArea.h)
 		tb.state = 1
-		tb.origTotalWidth = width   -- full width including the scrollbar strip
+		tb.origTotalWidth = width   -- full width including the scrollbar strip (paragraph mode only)
 
 		tb.frame = {}
-			tb.frame.width  = width - SB_WIDTH  -- text area only; scrollbar occupies the right SB_WIDTH px
+			-- "label" mode never shows the embedded scrollbar (see its own
+			-- comment above), so it keeps the full declared width instead of
+			-- reserving SB_WIDTH for a gutter that will never be drawn.
+			tb.frame.width  = (tb.mode == "label") and width or (width - SB_WIDTH)
 			tb.frame.height = height
 			tb.frame.x = math.floor(myPositions[1])
 			tb.frame.y = math.floor(myPositions[2])
@@ -211,7 +391,8 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 			end
 
 		tb.text = {}
-			tb.text.font = gdsGui_general_newFont(fontSize)
+			tb.text.font      = gdsGui_general_newFont(fontSize)
+			tb.text.alignment = alignment or "center"
 			if tb.state == 1 then
 				tb.text.color    = txtColor
 				tb.text.text     = text
@@ -222,9 +403,10 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 				tb.text.lastText = "txtOutputBox Error"
 			end
 
-			tb.text.width  = tb.frame.width * 0.8
+			local inset = _contentInset(tb.frame.width)
+			tb.text.width  = math.max(1, tb.frame.width - inset * 2)
 			tb.text.height = gdsGui_general_returnFontInfo(tb.text.font, "height")
-			tb.text.x      = tb.frame.x + ((tb.frame.width - tb.text.width) / 2)
+			tb.text.x      = tb.frame.x + inset
 			tb.text.baseY  = tb.frame.y
 			_buildLines(tb)
 
@@ -237,14 +419,25 @@ function gdsGui_outputTxtBox_create (id, page, bgSprite, x, y, anchorPoint, widt
 			hasReachedBottom = false,
 		}
 
-		-- Embedded scrollbar state (geometry filled by _setupScrollbarGeometry below)
-		tb.scrollbar = {
-			x=0, y=0, width=SB_WIDTH, height=0, visible=false,
-			track = {x=0, y=0, w=0, h=0},
-			thumb = {x=0, y=0, w=0, h=0, isDragging=false, focusTouchId=nil, dragStartY=0, dragStartOffset=0},
-			upBtn=nil, downBtn=nil,
-		}
-		_setupScrollbarGeometry(tb)
+		-- Embedded scrollbar state (geometry filled by _setupScrollbarGeometry
+		-- below) -- "label" mode never creates one at all (tb.scrollbar stays
+		-- nil): every scrollbar-touching function in this file already
+		-- nil-guards it defensively (gdsGui_outputTxtBox_scrollbarPressed/
+		-- _touchScroll/_touchReleased, _drawScrollbarWidget,
+		-- _setupScrollbarGeometry itself), so this is the only place that
+		-- needs the mode check. alpha/fadeTimer drive the touch-only
+		-- fade-at-rest behavior (see _updateScrollbarFade) -- unused (alpha
+		-- stays 1) on desktop.
+		if tb.mode ~= "label" then
+			tb.scrollbar = {
+				x=0, y=0, width=SB_WIDTH, height=0, visible=false,
+				track = {x=0, y=0, w=0, h=0},
+				thumb = {x=0, y=0, w=0, h=0, isDragging=false, focusTouchId=nil, dragStartY=0, dragStartOffset=0},
+				upBtn=nil, downBtn=nil,
+				alpha=1, fadeTimer=0,
+			}
+			_setupScrollbarGeometry(tb)
+		end
 
 		table.insert(globApp.objects.outputTextBox, tb)
 		globApp.numObjectsDisplayed = globApp.numObjectsDisplayed + 1
@@ -289,9 +482,10 @@ local function _recalculate_textBox(updtLbl)
 			updtLbl.bgSprite.height = updtLbl.frame.height / updtLbl.bgSprite.sprite:getHeight()
 		end
 
-		updtLbl.text.width  = updtLbl.frame.width * 0.8
+		local inset = _contentInset(updtLbl.frame.width)
+		updtLbl.text.width  = math.max(1, updtLbl.frame.width - inset * 2)
 		updtLbl.text.height = gdsGui_general_returnFontInfo(updtLbl.text.font, "height")
-		updtLbl.text.x      = updtLbl.frame.x + ((updtLbl.frame.width - updtLbl.text.width) / 2)
+		updtLbl.text.x      = updtLbl.frame.x + inset
 		updtLbl.text.baseY  = updtLbl.frame.y
 		_buildLines(updtLbl)
 
@@ -320,6 +514,10 @@ function gdsGui_outputTxtBox_update(dt)
 		if globApp.resizeDetected or (updtLbl.text.text ~= updtLbl.text.lastText) then
 			_recalculate_textBox(updtLbl)
 			updtLbl.text.lastText = updtLbl.text.text
+		end
+
+		if dt and dt > 0 then
+			_updateScrollbarFade(updtLbl, dt)
 		end
 
 		-- Physics: skip when dragging, idle, or no real dt
@@ -396,25 +594,30 @@ end
 local function _drawScrollbarWidget(tb)
 	local sb = tb.scrollbar
 	if not sb or not sb.visible then return end
+	-- alpha is always 1 on desktop (see _updateScrollbarFade); on touch
+	-- platforms it's the fade-at-rest multiplier -- skip drawing once it's
+	-- faded to nothing rather than painting fully-transparent rectangles.
+	local alpha = sb.alpha or 1
+	if alpha <= 0.001 then return end
 
 	local isDark = not globApp.themeTextColor or globApp.themeTextColor[1] > 0.5
 
 	-- Track background
 	if isDark then
-		love.graphics.setColor(0.2, 0.2, 0.2, 0.55)
+		love.graphics.setColor(0.2, 0.2, 0.2, 0.55 * alpha)
 	else
-		love.graphics.setColor(0.60, 0.60, 0.60, 0.45)
+		love.graphics.setColor(0.60, 0.60, 0.60, 0.45 * alpha)
 	end
 	love.graphics.rectangle("fill", sb.track.x, sb.track.y, sb.track.w, sb.track.h)
 
 	-- Thumb
 	if sb.thumb.isDragging then
-		love.graphics.setColor(isDark and 1 or 0.10, isDark and 1 or 0.10, isDark and 1 or 0.10, 1)
+		love.graphics.setColor(isDark and 1 or 0.10, isDark and 1 or 0.10, isDark and 1 or 0.10, alpha)
 	else
 		if isDark then
-			love.graphics.setColor(0.65, 0.65, 0.65, 0.9)
+			love.graphics.setColor(0.65, 0.65, 0.65, 0.9 * alpha)
 		else
-			love.graphics.setColor(0.25, 0.25, 0.25, 0.9)
+			love.graphics.setColor(0.25, 0.25, 0.25, 0.9 * alpha)
 		end
 	end
 	love.graphics.rectangle("fill", sb.thumb.x, sb.thumb.y, sb.thumb.w, sb.thumb.h, 2, 2)
@@ -468,7 +671,7 @@ function gdsGui_outputTxtBox_drawSingle(tb, outerClip)
 		                       tb.text.color[3], tb.text.color[4] or 1)
 		for _, line in ipairs(tb.text.lines) do
 			if line.isVisible then
-				love.graphics.printf(line.text, line.x, line.y, line.width, "center")
+				love.graphics.printf(line.text, line.x, line.y, line.width, tb.text.alignment)
 			end
 		end
 	else
@@ -480,7 +683,7 @@ function gdsGui_outputTxtBox_drawSingle(tb, outerClip)
 					love.graphics.setColor(line.color[1], line.color[2], line.color[3], line.color[4] or 1)
 					curColor = line.color
 				end
-				love.graphics.printf(line.text, line.x, line.y, line.width, "center")
+				love.graphics.printf(line.text, line.x, line.y, line.width, tb.text.alignment)
 			end
 		end
 	end
@@ -567,9 +770,11 @@ function gdsGui_outputTxtBox_scrollbarPressed(id, x, y, button, istouch)
 			return
 		end
 
-		-- Scrollbar thumb grab
-		if x >= sb.thumb.x and x <= sb.thumb.x + sb.thumb.w
-		and y >= sb.thumb.y and y <= sb.thumb.y + sb.thumb.h then
+		-- Scrollbar thumb grab (padded out to a real touch target on touch
+		-- platforms -- see _thumbHitRect; the drawn rect as-is on desktop)
+		local hx, hy, hw, hh = _thumbHitRect(sb)
+		if x >= hx and x <= hx + hw
+		and y >= hy and y <= hy + hh then
 			sb.thumb.isDragging     = true
 			sb.thumb.focusTouchId   = id
 			sb.thumb.dragStartY     = y

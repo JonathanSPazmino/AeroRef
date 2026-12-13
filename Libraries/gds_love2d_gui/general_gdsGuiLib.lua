@@ -163,6 +163,7 @@ function gdsGui_update (dt)
 	gdsGui_outputTxtBox_update(dt)
 	gdsGui_table_physicsUpdate(dt)
 	gdsGui_container_physicsUpdate(dt)
+	gdsGui_scrollBar_update(dt)
 
 	globApp.txtBoxChangeDetected = gdsGui_inputTxtBox_changeTrigger ()
 	if globApp.txtBoxChangeDetected == true then
@@ -184,8 +185,6 @@ function gdsGui_update (dt)
 	gdsGui_timeControl_updateTrigger (dt)
 
 	gdsGui_page_loadingUpdate (dt)
-
-	gdsGui_scrollBar_buttonsPressed (dt)
 
 end
 
@@ -688,6 +687,17 @@ function gdsGui_general_drawShadow(x, y, w, h, radius, ox, oy, blur, alpha)
 	love.graphics.rectangle("fill", x + ox - pad, y + oy - pad, w + pad * 2, h + pad * 2)
 	love.graphics.setShader(prevShader)
 	love.graphics.setColor(pr, pg, pb, pa)
+end
+
+-- Shared by every scrollbar-family widget (outputTxtBox/container/scrollBar)
+-- that needs to tell a touch-first platform from a mouse-first one -- e.g. to
+-- pad a thumb's hit-box toward Apple HIG's 44pt minimum, or to fade a scroll
+-- indicator at rest (a UIScrollView convention; a mouse-driven scrollbar has
+-- no such expectation). Was duplicated inline as `OperatingSystem == "iOS" or
+-- == "Android"` in each of those files; factored out here once they all
+-- needed the exact same check for the same reason.
+function gdsGui_general_isTouchPlatform()
+	return globApp.OperatingSystem == "iOS" or globApp.OperatingSystem == "Android"
 end
 
 --------------------------------------------------------------------------------

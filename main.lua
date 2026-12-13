@@ -2203,25 +2203,14 @@ local function _findSchematicCanvas()
     return nil
 end
 
--- Shared by all three schematic header readouts (zoom/snapshot/combination,
--- see their create calls below) — sets a box's text and immediately
--- shrinks its font to fit on one line within its own current width, same
--- mechanism/rationale as schematic_pageTitle's own setFontSizeToFit use
--- (see _applyFontSize's comment on why that one needs a per-use refit too,
--- not just the one tied to an actual FONT SIZE setting change). Guarantees
--- none of the three ever wraps onto a second line — no matter how long
--- "(PREDICTED)" or a growing snapshot/combination count makes the text —
--- at the cost of shrinking (down to minSize) rather than breaking a line.
-local function _setHeaderReadoutText(boxName, text, minSize)
-    gdsGui_outputTxtBox_setText(boxName, text)
-    gdsGui_outputTxtBox_setFontSizeToFit(boxName, appSettings.fontSize, minSize)
-end
-
--- "SNAPSHOTS" abbreviated to "SNAP" so this fixed-width readout has room to
--- spare at the user's current font size before _setHeaderReadoutText's
--- shrink-to-fit ever needs to kick in at all.
+-- Bare count only -- the "SNAP" caption sitting above this value
+-- (schematicSnapshotCaption, see its own create call) carries the label now,
+-- so the value itself doesn't need to repeat it. schematicSnapshotLabel is
+-- "label"-mode (see its own create call) -- it truncates on its own if this
+-- ever got absurdly long, same technique schematic_pageTitle uses, so a
+-- plain setText is all a count change needs (no shrink-to-fit refit).
 local function _setSnapshotLabelText(count)
-    _setHeaderReadoutText("schematicSnapshotLabel", "SNAP: " .. count, 8)
+    gdsGui_outputTxtBox_setText("schematicSnapshotLabel", tostring(count))
 end
 
 local function _findAircraft(aircraftId)
@@ -5563,13 +5552,11 @@ local function _openSystemIntoCanvas(systemId, mode)
     gdsGui_schematic_setMode("mainCanvas", designing and "design" or "control")
     _applySchematicModeButtons(designing)
     _aiPanelOpen = false -- a freshly (re)loaded system starts with the AI panel closed
-    -- setFontSizeToFit (not a plain setText) since sys.name's length varies
-    -- per system — refitting on every load keeps a long name from wrapping/
-    -- overflowing at the user's current global font size (see
-    -- _applyFontSize, which only re-fits on a FONT SIZE change, not a
-    -- system switch).
+    -- schematic_pageTitle is "label"-mode (see createPageHeaderFooter's own
+    -- call site): sys.name's length varies per system, but the title box
+    -- truncates with "…" on its own rather than needing a shrink-to-fit
+    -- refit here, so a plain setText is all a system switch needs.
     gdsGui_outputTxtBox_setText("schematic_pageTitle", sys.name)
-    gdsGui_outputTxtBox_setFontSizeToFit("schematic_pageTitle", appSettings.fontSize, 10)
     _setSnapshotLabelText(gdsGui_schematic_countSnapshots("mainCanvas"))
     _saveSchematicStore()
 end
@@ -7279,6 +7266,21 @@ local function _applyTheme(isDark)
     for _, obj in ipairs(globApp.objects.outputTextBox) do
         if obj.name == "mainMenu_utcHeader" then
             obj.text.color = isDark and colorYellow or {0.05, 0.10, 0.40, 1}
+        elseif obj.name == "schematicZoomCaption" or obj.name == "schematicSnapshotCaption"
+            or obj.name == "schematicCombCaption" then
+            -- A dim variant of this theme's own text color -- a caption
+            -- sitting above its value (see the readouts' own "mini-table"
+            -- creation comment), meant to read as secondary/subordinate to
+            -- the bright full-color value right below it, in either theme.
+            obj.text.color = { t.text[1], t.text[2], t.text[3], 0.55 }
+        elseif obj.name == "schematicZoomLabel" or obj.name == "schematicSnapshotLabel"
+            or obj.name == "schematicCombLabel" then
+            -- The bright full-color value these captions sit above (see the
+            -- caption branch just above) -- stays colorYellow in either
+            -- theme instead of flattening to the theme's generic text color,
+            -- so it still reads as the "subordinate caption / bright value"
+            -- pair the mini-table readouts were designed as.
+            obj.text.color = colorYellow
         else
             obj.text.color = { t.text[1], t.text[2], t.text[3], t.text[4] }
         end
@@ -7337,34 +7339,35 @@ local function _applyFontSize(fontSize)
         "dutyLearnContent", "settingsLearnContent", "schematicLearnContent",
         -- page header titles (all pages) — schematic_pageTitle and the
         -- three schematic header readouts (zoom/snapshot/combination) are
-        -- handled separately below: unlike every other page's title/
-        -- readout, their text is variable-length (a user-renameable system
+        -- all "label"-mode (see createPageHeaderFooter's and the readouts'
+        -- own create calls) -- each truncates on its own at a flat
+        -- setFontSize, same as every other title/readout here, despite
+        -- their text all being variable-length (a user-renameable system
         -- name; a growing snapshot/combination count; a trailing
-        -- " (PREDICTED)"), so they need the shrink-to-fit variant instead
-        -- of a flat setFontSize (see gdsGui_outputTxtBox_setFontSizeToFit's
-        -- comment) to guarantee they never wrap onto a second line.
+        -- " (PREDICTED)") -- no shrink-to-fit special-casing needed for any
+        -- of them any more.
         "mainMenu_pageTitle", "learn_pageTitle", "settings_pageTitle", "tc_pageTitle",
         "schematicHome_pageTitle", "schematicManage_pageTitle",
-        "aircraftGallery_pageTitle",
+        "aircraftGallery_pageTitle", "schematic_pageTitle",
+        "schematicZoomLabel", "schematicSnapshotLabel", "schematicCombLabel",
         -- terms and conditions body
         "tcText",
     }
     for _, name in ipairs(names) do
         gdsGui_outputTxtBox_setFontSize(name, fontSize)
     end
-    gdsGui_outputTxtBox_setFontSizeToFit("schematic_pageTitle", fontSize, 10)
-    -- Re-fit each at whatever text is CURRENTLY showing rather than
+    -- Re-display each at whatever text is CURRENTLY showing rather than
     -- recomputing it — idempotent, same "re-display what's already there
-    -- at the new size" shape as schematic_pageTitle just above. Safe
-    -- before any system is ever opened too: mainCanvas (and its empty
-    -- snapshots table) already exists by the time love.load() first calls
-    -- this (see gdsGui_schematic_create's own call site), and
-    -- _prevSchematicZoomText/_prevSchematicCombText fall back to each
-    -- box's own initial create-time text before the first live poll ever
-    -- runs (see the per-frame polling block further down).
+    -- at the new size" shape every other re-fit here uses. Safe before any
+    -- system is ever opened too: mainCanvas (and its empty snapshots table)
+    -- already exists by the time love.load() first calls this (see
+    -- gdsGui_schematic_create's own call site), and
+    -- _prevSchematicZoomText/_prevSchematicCombText fall back to each box's
+    -- own initial create-time text before the first live poll ever runs
+    -- (see the per-frame polling block further down).
     _setSnapshotLabelText(gdsGui_schematic_countSnapshots("mainCanvas"))
-    _setHeaderReadoutText("schematicZoomLabel", _prevSchematicZoomText or "1.0x", 10)
-    _setHeaderReadoutText("schematicCombLabel", _prevSchematicCombText or "[1/1]", 8)
+    gdsGui_outputTxtBox_setText("schematicZoomLabel", _prevSchematicZoomText or "1.0x")
+    gdsGui_outputTxtBox_setText("schematicCombLabel", _prevSchematicCombText or "1/1")
     gdsGui_outputTxtBox_setFontSize("dutyWarningBox", math.max(8, fontSize - 2))
     gdsGui_outputTxtBox_setText("fontSizeLabel", "FONT SIZE: " .. fontSize .. "pt")
     for _, sb in ipairs(globApp.objects.scrollBars) do
@@ -7822,14 +7825,18 @@ function love.load()
     local footBtnX3 = math.floor(globApp.safeScreenArea.w * (5/8))
     local footBtnX4 = math.floor(globApp.safeScreenArea.w * (7/8))
 
-    -- Creates the shared header + footer for one app page.
-    local function createPageHeaderFooter(pageName, titleText, prefix)
+    -- Creates the shared header + footer for one app page. titleMode is
+    -- passed straight through to gdsGui_outputTxtBox_create's own `mode`
+    -- param -- nil for every fixed, known-short title (the common case,
+    -- unchanged); "label" for a title whose text is variable-length (e.g.
+    -- a user-renameable name) so it truncates with "…" instead of wrapping.
+    local function createPageHeaderFooter(pageName, titleText, prefix, titleMode)
         -- Header
         gdsGui_pageHeader_create(prefix .. "_header", pageName, pageHdrH, {0.15, 0.15, 0.20, 1})
         gdsGui_outputTxtBox_create(prefix .. "_pageTitle", pageName, nil,
             hdrCX, hdrCY, "CC",
             math.floor(globApp.safeScreenArea.w * 0.70), math.floor(pageHdrH * 0.5),
-            {1, 1, 1, 1}, titleText, 16, prefix .. "_header"
+            {1, 1, 1, 1}, titleText, 16, prefix .. "_header", "center", titleMode
         )
         -- Footer with 4 navigation buttons: mainMenu | systemSchematic | learn | settings
         gdsGui_pageFooter_create(prefix .. "_footer", pageName, pageFootH, {0.15, 0.15, 0.20, 1})
@@ -7866,7 +7873,7 @@ function love.load()
         math.floor(globApp.safeScreenArea.w * 0.30), _hUTCHdr,
         colorWarning, "0000 UTC", 16, "mainMenu_header"
     )
-    createPageHeaderFooter("SystemSchematic", "SYSTEM SCHEMATIC", "schematic")
+    createPageHeaderFooter("SystemSchematic", "SYSTEM SCHEMATIC", "schematic", "label")
     createPageHeaderFooter("SchematicHome",          "AIRCRAFT",          "schematicHome")
     createPageHeaderFooter("SchematicManageGallery", "SYSTEMS",           "schematicManage")
     createPageHeaderFooter("AircraftGallery",        "MY AIRCRAFT",       "aircraftGallery")
@@ -8021,11 +8028,11 @@ function love.load()
     gdsGui_scrollBar_create("windSpeed", "MainMenu",
         _x(30), _windSbY, 30, _windSbH, "CT", 5, 46, 1,
         "independent", "vertical", 46, "windSpeedChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "windPanel")
+        true, "windPanel")
     gdsGui_scrollBar_create("windGust", "MainMenu",
         _x(290), _windSbY, 30, _windSbH, "CT", 5, 61, 1,
         "independent", "vertical", 61, "windGustChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "windPanel")
+        true, "windPanel")
 
     ---------------------------------------------------------------------------
     -- CALCULATIONS PANEL
@@ -8072,15 +8079,15 @@ function love.load()
     gdsGui_scrollBar_create("timeScale", "MainMenu",
         _x(51), _calcSbY, 30, 185, "CT", 5, 26, 1,
         "independent", "vertical", 26, "roundSelectedTime",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "calcPanel")
+        true, "calcPanel")
     gdsGui_scrollBar_create("altScale", "MainMenu",
         _x(160), _calcSbY, 30, 185, "CT", 5, 52, 1,
         "independent", "vertical", 52, "roundSelectedAltitude",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "calcPanel")
+        true, "calcPanel")
     gdsGui_scrollBar_create("deg", "MainMenu",
         _x(262), _calcSbY, 30, 185, "CT", 5, 33, 1,
         "independent", "vertical", 33, "roundSelectedDegree",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "calcPanel")
+        true, "calcPanel")
 
     ---------------------------------------------------------------------------
     -- DUTY / FLIGHT TIME PANEL
@@ -8097,15 +8104,15 @@ function love.load()
     gdsGui_scrollBar_create("dutyStartScale", "MainMenu",
         _x(160), _d2, _w(279), _sbH, "CT", 32, 289, 0,
         "independent", "horizontal", 289, "dutyStartChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "dutyPanel")
+        true, "dutyPanel")
     gdsGui_scrollBar_create("dutyHoursScale", "MainMenu",
         _x(160), _d4, _w(279), _sbH, "CT", 5, 20, 0,
         "independent", "horizontal", 20, "dutyHoursChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "dutyPanel")
+        true, "dutyPanel")
     gdsGui_scrollBar_create("lastFlightScale", "MainMenu",
         _x(160), _d6, _w(279), _sbH, "CT", 20, 181, 0,
         "independent", "horizontal", 181, "lastFlightChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"}, true, "dutyPanel")
+        true, "dutyPanel")
 
     gdsGui_outputTxtBox_create("dutyOutBox",  "MainMenu", nil,
         _x(80),  _d7, "CT", _w(120), _hDutyOut, colorYellow, "DUTY OUT\n--:--Z",  12, "dutyPanel")
@@ -8144,7 +8151,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_TIMER_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_TIMER_RAW, true),
-        learnFontSize, "timerLearn"
+        learnFontSize, "timerLearn", "left"
     )
 
     gdsGui_container_create("windLearn", "Learn", "RUNWAY / WIND", 32, 0)
@@ -8152,7 +8159,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_WIND_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_WIND_RAW, true),
-        learnFontSize, "windLearn"
+        learnFontSize, "windLearn", "left"
     )
 
     gdsGui_container_create("calcLearn", "Learn", "ASCEND / DESCEND", 32, 0)
@@ -8160,7 +8167,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_CALC_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_CALC_RAW, true),
-        learnFontSize, "calcLearn"
+        learnFontSize, "calcLearn", "left"
     )
 
     gdsGui_container_create("dutyLearn", "Learn", "DUTY / FLIGHT TIME", 32, 0)
@@ -8168,7 +8175,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_DUTY_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_DUTY_RAW, true),
-        learnFontSize, "dutyLearn"
+        learnFontSize, "dutyLearn", "left"
     )
 
     gdsGui_container_create("settingsLearn", "Learn", "SETTINGS", 32, 0)
@@ -8176,7 +8183,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_SETTINGS_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_SETTINGS_RAW, true),
-        learnFontSize, "settingsLearn"
+        learnFontSize, "settingsLearn", "left"
     )
 
     gdsGui_container_create("schematicLearn", "Learn", "SYSTEM SCHEMATICS", 32, 0)
@@ -8184,7 +8191,7 @@ function love.load()
         learnTxtX, 10, "CT",
         learnTxtW, learnH(_LEARN_SCHEMATIC_RAW),
         {1, 1, 1, 1}, _learnSegsColored(_LEARN_SCHEMATIC_RAW, true),
-        learnFontSize, "schematicLearn"
+        learnFontSize, "schematicLearn", "left"
     )
 
     ---------------------------------------------------------------------------
@@ -8281,7 +8288,6 @@ function love.load()
     gdsGui_scrollBar_create("fontSizeScale", "Settings",
         _x(160), 60, _w(270), 30, "CT", 5, 5, 0,
         "independent", "horizontal", 5, "fontSizeChanged",
-        {frame = "Sprites/scrollbar_bg.png", thumb = "Sprites/scrollbar_thumb.png"},
         true, "fontSizeSettings"
     )
 
@@ -8433,7 +8439,15 @@ function love.load()
     ---------------------------------------------------------------------------
     local schBtnRowYFrac = (pageHdrH + 16) / globApp.safeScreenArea.h
     local schLabelYFrac  = (pageHdrH + 16 + 30 + 10) / globApp.safeScreenArea.h
-    local schCanvasYFrac = schLabelYFrac + (24 / globApp.safeScreenArea.h)
+    -- schLabelYFrac is now a small caption row (ZOOM/SNAP/COMBO, see the
+    -- readout creation calls below) with the live value sitting just under
+    -- it at schValueYFrac -- a compact two-row "mini table" read structured
+    -- the way a real gdsGui_table_create widget would be, without actually
+    -- adopting it (that widget forces its own title bar + column-header
+    -- chrome and a 120px-per-column minimum -- both wildly oversized for a
+    -- ~20px header strip; see its own doc comment).
+    local schValueYFrac  = schLabelYFrac + (11 / globApp.safeScreenArea.h)
+    local schCanvasYFrac = schLabelYFrac + (30 / globApp.safeScreenArea.h)
     local schCanvasHFrac = 1 - schCanvasYFrac - (pageFootH / globApp.safeScreenArea.h) - 0.01
     -- canvas.w = wFrac*safeW, canvas.h = hFrac*safeH, so canvas.w/canvas.h
     -- only equals the screen's own aspect ratio (safeW/safeH) when
@@ -8654,24 +8668,39 @@ function love.load()
         1, schCombBtnYFrac, "RB", _SCHEMATIC_COMB_BTN_W, 64,
         "schematicCombNextPressed", globApp.BUTTON_STATES.DEACTIVATED, true, nil
     )
-    -- One header row, left to right: ZOOM (shortest, fixed-ish length —
-    -- "999.9x" never gets much longer) — SNAPSHOT — COMBINATION (longest
-    -- and most variable, since it can grow a trailing " (PREDICTED)" — see
-    -- its own creation comment below). ZOOM moved to the far left (was
-    -- 0.52, center-ish) specifically to free up the wide middle-to-right
-    -- span for the other two, which need it far more. All three rely on
-    -- _setHeaderReadoutText's shrink-to-fit, not generous width alone, to
-    -- actually guarantee no wrap — the widths below are a reasonable
-    -- starting budget, not a hard requirement to fit at full font size.
+    -- A compact three-column mini-table: a small dim caption ("ZOOM"/
+    -- "SNAP"/"COMBO") at schLabelYFrac over its own live value in full
+    -- colorYellow at schValueYFrac right below it — the same "caption over
+    -- value" stat-tile reading a real table's header-row-over-data-row
+    -- would give, at a fraction of the footprint. Column order/widths
+    -- unchanged from before: ZOOM (shortest, fixed-ish length — "999.9x"
+    -- never gets much longer) — SNAPSHOT — COMBINATION (longest and most
+    -- variable, since it can grow a trailing " (PREDICTED)" — see its own
+    -- creation comment below). All six boxes (3 captions + 3 values) are
+    -- "label"-mode: single line, truncated with "…" rather than wrapped or
+    -- shrunk, so generous width alone was never the guarantee against
+    -- wrapping -- it's the mode. The value text dropped the old
+    -- "SNAP: "/"[...]" prefixes/brackets (see _setSnapshotLabelText and the
+    -- combText format below) now that the caption above each value carries
+    -- that label instead.
+    local schCaptionColor = {1, 1, 0, 0.55}  -- dim colorYellow -- a caption, not the value itself
+    gdsGui_outputTxtBox_create("schematicZoomCaption", "SystemSchematic", nil,
+        0.02, schLabelYFrac, "LT", _w(55), 11,
+        schCaptionColor, "ZOOM", 8, nil, "center", "label"
+    )
     gdsGui_outputTxtBox_create("schematicZoomLabel", "SystemSchematic", nil,
-        0.02, schLabelYFrac, "LT", _w(55), 20,
-        colorYellow, "1.0x", 12, nil
+        0.02, schValueYFrac, "LT", _w(55), 16,
+        colorYellow, "1.0x", 12, nil, "center", "label"
+    )
+    gdsGui_outputTxtBox_create("schematicSnapshotCaption", "SystemSchematic", nil,
+        0.21, schLabelYFrac, "LT", _w(85), 11,
+        schCaptionColor, "SNAP", 8, nil, "center", "label"
     )
     gdsGui_outputTxtBox_create("schematicSnapshotLabel", "SystemSchematic", nil,
-        0.21, schLabelYFrac, "LT", _w(85), 20,
-        colorYellow, "SNAP: 0", 12, nil
+        0.21, schValueYFrac, "LT", _w(85), 16,
+        colorYellow, "0", 12, nil, "center", "label"
     )
-    -- COMBINATION readout — [current/total] of every possible control-
+    -- COMBINATION readout — current/total of every possible control-
     -- position combination, plus a checkmark that's green once a snapshot
     -- has been captured for whichever combination is currently showing
     -- (gray/empty otherwise), and a trailing " (PREDICTED)" (Phase 5) when
@@ -8679,9 +8708,13 @@ function love.load()
     -- by far the longest string any of these three readouts ever shows, so
     -- it gets the largest share of the row, immediately left of
     -- schematicCombCheckIcon.
+    gdsGui_outputTxtBox_create("schematicCombCaption", "SystemSchematic", nil,
+        0.49, schLabelYFrac, "LT", _w(140), 11,
+        schCaptionColor, "COMBO", 8, nil, "center", "label"
+    )
     gdsGui_outputTxtBox_create("schematicCombLabel", "SystemSchematic", nil,
-        0.49, schLabelYFrac, "LT", _w(140), 20,
-        colorYellow, "[1/1]", 12, nil
+        0.49, schValueYFrac, "LT", _w(140), 16,
+        colorYellow, "1/1", 12, nil, "center", "label"
     )
     -- fontSize 10 (not 1) despite this box showing no text of its own: love's
     -- font is global draw state, and outputTxtBox_draw sets it per box
@@ -8692,7 +8725,7 @@ function love.load()
     -- this matches).
     gdsGui_outputTxtBox_create("schematicCombCheckIcon", "SystemSchematic",
         "Sprites/icon_schematicCombSnapshot_empty.png",
-        0.985, schLabelYFrac, "RT", _w(16), _w(16),
+        0.985, schValueYFrac, "RT", _w(16), _w(16),
         {1, 1, 1, 1}, "", 12, nil
     )
     gdsGui_schematic_create("mainCanvas", "SystemSchematic", schCanvasXFrac, schCanvasYFrac, "LT", schCanvasWFrac, schCanvasHFrac)
@@ -8974,6 +9007,7 @@ function love.load()
 
     selectedAltitude = 0
     selectedTime = 0
+
 end
 
 -- The gravity/pump inputs model/fluid.lua needs to reason about a PIPE
@@ -9211,7 +9245,7 @@ function love.update(dt)
         -- same reasoning applies to every one of these three readouts.
         if zoomText ~= _prevSchematicZoomText or globApp.resizeDetected then
             _prevSchematicZoomText = zoomText
-            _setHeaderReadoutText("schematicZoomLabel", zoomText, 10)
+            gdsGui_outputTxtBox_setText("schematicZoomLabel", zoomText)
         end
     end
 
@@ -9271,13 +9305,15 @@ function love.update(dt)
         -- snapshot always wins outright (resolveColor's tier 1/2), so
         -- checking isColorPredicted would be redundant/never true there.
         local isPredicted = not hasSnap and _currentCombinationHasPredictedColor("mainCanvas", _schematicCombSig)
-        local combText = string.format("[%d/%d]", combIndex, combTotal) .. (isPredicted and " (PREDICTED)" or "")
+        -- Bare "current/total" -- no brackets -- now that the "COMBO"
+        -- caption above this value (schematicCombCaption) carries the label.
+        local combText = string.format("%d/%d", combIndex, combTotal) .. (isPredicted and " (PREDICTED)" or "")
         -- Also re-fits on every resize, not just a text change — see
         -- schematicSnapshotLabel's own resize-refit comment further down,
         -- same reasoning applies to every one of these three readouts.
         if combText ~= _prevSchematicCombText or globApp.resizeDetected then
             _prevSchematicCombText = combText
-            _setHeaderReadoutText("schematicCombLabel", combText, 8)
+            gdsGui_outputTxtBox_setText("schematicCombLabel", combText)
         end
         if hasSnap ~= _prevSchematicCombHasSnapshot then
             _prevSchematicCombHasSnapshot = hasSnap
@@ -9997,7 +10033,7 @@ function createSchematicPaywallObjects()
         math.floor(globApp.safeScreenArea.w * 0.85), 160,
         {1, 1, 1, 1},
         "SYSTEM SCHEMATIC is a premium feature.\n\nThis build lets you simulate the purchase to unlock it for testing — no real payment is processed.",
-        14, "paywallPanel"
+        14, "paywallPanel", "left"
     )
 
     -- BUY ALL SYSTEMS upsell -- an alternative to buying just the one
@@ -10072,7 +10108,7 @@ function createTermsAndConditionsObjects()
         tcTxtW, tcTxtH,
         {1, 1, 1, 1}, tcText,
         math.floor(gdsGui_general_smartFontScaling(0.04, 0.055)),
-        "tcPanel"
+        "tcPanel", "left"
     )
 
     -- Footer: agree toggle (locked until scroll-to-bottom) + continue button

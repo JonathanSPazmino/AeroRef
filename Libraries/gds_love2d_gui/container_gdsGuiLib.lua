@@ -45,6 +45,23 @@ local CONT_BOUNCE_STOP_V  = 5.0
 local PADDING    = 8    -- px gap around/between objects inside a container
 local MIN_ITEM_W = 120  -- px: min item width before layout adds a second column
 
+-- Fixed content inset for a container-owned outputTextBox's text column --
+-- mirrors outputTxtBox_gdsGuiLib.lua's own TEXT_INSET/_contentInset exactly
+-- (see that constant's comment for why a fixed iOS-style margin replaced the
+-- old flat 80%-of-frame cut, and why it's capped-but-scaled-down rather than
+-- always flat -- a narrow box's inset shrinks back toward the old
+-- proportional margin so a short two-line caption doesn't start
+-- word-wrapping mid-word). Kept as duplicated literals/logic rather than a
+-- shared import since container.lua independently recomputes this geometry
+-- in three places below (_setObjDimensions/_initObjForContainer/_setObjX)
+-- for container-owned boxes -- keep this in lockstep with the library
+-- file's own constant/helper if either ever changes.
+local TEXT_INSET = 16
+
+local function _contentInset(frameWidth)
+	return math.min(TEXT_INSET, frameWidth * 0.1)
+end
+
 -- A body panel's corner radius and matching soft drop shadow (see
 -- _drawContainer) -- pageHeader/pageFooter stay square, since those sit
 -- flush against the screen edge where a rounded corner would just show a
@@ -52,25 +69,32 @@ local MIN_ITEM_W = 120  -- px: min item width before layout adds a second column
 local CONTAINER_CORNER_RADIUS = 10
 
 -- ---------------------------------------------------------------------------
---  PAGE SCROLLBAR CONSTANTS
+--  PAGE SCROLLBAR CONSTANTS -- a UIScrollView-style indicator (see its own
+--  draw/geometry functions below): thin neutral capsule, proportional
+--  thumb, touch-padded hit-box, fades out at rest. Matches
+--  outputTxtBox_gdsGuiLib.lua's embedded scrollbar and scrollBar_gdsGuiLib.
+--  lua's "table-linked" mode -- the three scroll-position indicators in this
+--  library all follow the same native convention now.
 -- ---------------------------------------------------------------------------
-local PAGE_SB_WIDTH     = 10  -- px: floating indicator strip on right edge of body
-local PAGE_SB_MIN_THUMB = 16  -- px: minimum thumb height
-local PAGE_SB_STEP      = 60  -- px scrolled per arrow button click
+local PAGE_SB_WIDTH       = 10  -- px: floating indicator strip on right edge of body
+local PAGE_SB_MIN_THUMB   = 16  -- px: minimum thumb height on desktop
+local PAGE_SB_TOUCH_FLOOR = 44  -- px: Apple HIG's minimum tappable target, touch platforms only
+local PAGE_SB_STEP        = 60  -- px scrolled per arrow button click
+local PAGE_SB_FADE_HOLD_S = 0.6  -- stays fully visible this long after scrolling stops
+local PAGE_SB_FADE_S      = 0.35 -- then fades out over this long, like UIScrollView's indicator
 
--- Arrow-button sprites (desktop only); loaded lazily on first draw.
-local _pageSBImgs
-
-local function _ensurePageSBImgs()
-    if _pageSBImgs then return end
-    if globApp.OperatingSystem == "iOS" or globApp.OperatingSystem == "Android" then return end
-    local p = "Libraries/gds_love2d_gui/librarySprites/"
-    _pageSBImgs = {
-        upActive     = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_UpArrowButton_pushed.png"),
-        upInactive   = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_UpArrowButton_released.png"),
-        downActive   = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_downArrowButton_pushed.png"),
-        downInactive = gdsGui_general_loadSmoothImage(p .. "gdsLoveGUI_downArrowButton_released.png"),
-    }
+-- Flat chevron step buttons (desktop only), replacing the old sprite-icon
+-- rendering -- same minimal technique as scrollBar_gdsGuiLib.lua's own
+-- _drawChevron/outputTxtBox_gdsGuiLib.lua's arrow triangles.
+local function _drawPageSBChevron(cx, cy, dir, size, isActive, isDark)
+    local c = isActive and (isDark and 1 or 0.10) or (isDark and 0.65 or 0.35)
+    love.graphics.setColor(c, c, c, 1)
+    local r = size * 0.28
+    if dir == "up" then
+        love.graphics.polygon("fill", cx, cy - r, cx - r, cy + r, cx + r, cy + r)
+    else
+        love.graphics.polygon("fill", cx, cy + r, cx - r, cy - r, cx + r, cy - r)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -95,8 +119,13 @@ local function _setObjDimensions(obj, pixW, pixH)
             obj.bgSprite.width  = pixW / obj.bgSprite.sprite:getWidth()
             obj.bgSprite.height = pixH / obj.bgSprite.sprite:getHeight()
         end
-        obj.text.width             = obj.frame.width * 0.8
-        obj.text.maxTextLineCount  = gdsGui_findMaxNumOfLinesNeeded(obj.text.font, obj.text.width, obj.text.text)
+        obj.text.width             = math.max(1, obj.frame.width - _contentInset(obj.frame.width) * 2)
+        -- "label" mode is always exactly one line (truncated, never wrapped
+        -- -- see outputTxtBox_gdsGuiLib.lua's own _buildLines) regardless of
+        -- how long obj.text.text actually is, so skip the wrap-based line
+        -- count entirely for it.
+        obj.text.maxTextLineCount  = (obj.mode == "label") and 1
+            or gdsGui_findMaxNumOfLinesNeeded(obj.text.font, obj.text.width, obj.text.text)
         obj.text.height            = gdsGui_general_returnFontInfo(obj.text.font, "height")
         obj.text.combinedTxtHeight = obj.text.height * obj.text.maxTextLineCount
         obj.text.lastText          = nil  -- force line reflow on next update
@@ -104,16 +133,16 @@ local function _setObjDimensions(obj, pixW, pixH)
     elseif obj.objectType == "scrollBar" then
         obj.original.width  = pixW
         obj.original.height = pixH
+        -- Step-button geometry only (no sprite art any more -- see
+        -- scrollBar_gdsGuiLib.lua's own create()/resize(), which this
+        -- mirrors): upButton/downButton/leftButton/rightButton only exist at
+        -- all on desktop (gdsGui_general_isTouchPlatform() false).
         if obj.orientation == "horizontal" then
             obj.frame.height = pixH
             if obj.leftButton then
                 local arrowSide = pixH
-                obj.leftButton.width          = arrowSide;  obj.leftButton.height  = pixH
-                obj.rightButton.width         = arrowSide;  obj.rightButton.height = pixH
-                obj.leftButton.factorWidth    = arrowSide / obj.imgButtonLeftArrow_active:getWidth()
-                obj.leftButton.factorHeight   = pixH / obj.imgButtonLeftArrow_active:getHeight()
-                obj.rightButton.factorWidth   = arrowSide / obj.imgButtonRightArrow_active:getWidth()
-                obj.rightButton.factorHeight  = pixH / obj.imgButtonRightArrow_active:getHeight()
+                obj.leftButton.width  = arrowSide; obj.leftButton.height  = pixH
+                obj.rightButton.width = arrowSide; obj.rightButton.height = pixH
                 obj.frame.width = pixW - 2 * arrowSide
             else
                 obj.frame.width = pixW
@@ -123,35 +152,13 @@ local function _setObjDimensions(obj, pixW, pixH)
             obj.frame.width = pixW
             if obj.upButton then
                 local arrowSide = pixW
-                obj.upButton.width          = pixW;     obj.upButton.height          = arrowSide
-                obj.downButton.width        = pixW;     obj.downButton.height        = arrowSide
-                obj.upButton.factorWidth    = pixW / obj.imgButtonUpArrow_active:getWidth()
-                obj.upButton.factorHeight   = arrowSide / obj.imgButtonUpArrow_active:getHeight()
-                obj.downButton.factorWidth  = pixW / obj.imgButtonDownArrow_active:getWidth()
-                obj.downButton.factorHeight = arrowSide / obj.imgButtonDownArrow_active:getHeight()
+                obj.upButton.width   = pixW; obj.upButton.height   = arrowSide
+                obj.downButton.width = pixW; obj.downButton.height = arrowSide
                 obj.frame.height = pixH - 2 * arrowSide
             else
                 obj.frame.height = pixH
             end
             obj.bar.width = pixW;  obj.bar.height = pixW
-        end
-        if obj.frame.img then
-            if obj.orientation == "horizontal" then
-                obj.frame.scaleX = obj.frame.height / obj._dimFrameW
-                obj.frame.scaleY = obj.frame.width  / obj._dimFrameH
-            else
-                obj.frame.scaleX = obj.frame.width  / obj._dimFrameW
-                obj.frame.scaleY = obj.frame.height / obj._dimFrameH
-            end
-        end
-        if obj.bar.img then
-            if obj.orientation == "horizontal" then
-                obj.bar.scaleX = obj.bar.height / obj._dimBarW
-                obj.bar.scaleY = obj.bar.width  / obj._dimBarH
-            else
-                obj.bar.scaleX = obj.bar.width  / obj._dimBarW
-                obj.bar.scaleY = obj.bar.height / obj._dimBarH
-            end
         end
 
     elseif obj.objectType == "rotaryKnob" then
@@ -189,7 +196,7 @@ local function _initObjForContainer(obj, natX, natY)
         obj.frame.y    = math.floor(natY)
         obj.bgSprite.x = obj.frame.x
         obj.bgSprite.y = obj.frame.y
-        obj.text.x     = obj.frame.x + (obj.frame.width - obj.text.width) / 2
+        obj.text.x     = obj.frame.x + _contentInset(obj.frame.width)
         for _, line in ipairs(obj.text.lines) do
             line.x         = obj.text.x
             line.naturalY  = line.naturalY + dy
@@ -207,12 +214,8 @@ local function _initObjForContainer(obj, natX, natY)
             if obj.leftButton then
                 obj.leftButton.x  = left
                 obj.leftButton.y  = top
-                obj.leftButton.centeredX  = left + (obj.leftButton.width  - obj._dimLeftW  * obj.leftButton.factorWidth)  / 2
-                obj.leftButton.centeredY  = top  + (obj.leftButton.height - obj._dimLeftH  * obj.leftButton.factorHeight) / 2
                 obj.rightButton.x = left + obj.original.width - obj.rightButton.width
                 obj.rightButton.y = top
-                obj.rightButton.centeredX = obj.rightButton.x + (obj.rightButton.width  - obj._dimRightW * obj.rightButton.factorWidth)  / 2
-                obj.rightButton.centeredY = top + (obj.rightButton.height - obj._dimRightH * obj.rightButton.factorHeight) / 2
                 obj.frame.x = left + obj.leftButton.width
             else
                 obj.frame.x = left
@@ -223,12 +226,8 @@ local function _initObjForContainer(obj, natX, natY)
             if obj.upButton then
                 obj.upButton.x   = left
                 obj.upButton.y   = top
-                obj.upButton.centeredX = left + (obj.upButton.width  - obj._dimUpW   * obj.upButton.factorWidth)  / 2
-                obj.upButton.centeredY = top  + (obj.upButton.height - obj._dimUpH   * obj.upButton.factorHeight) / 2
                 obj.downButton.x = left
                 obj.downButton.y = top + obj.original.height - obj.downButton.height
-                obj.downButton.centeredX = left + (obj.downButton.width  - obj._dimDownW * obj.downButton.factorWidth)  / 2
-                obj.downButton.centeredY = obj.downButton.y + (obj.downButton.height - obj._dimDownH * obj.downButton.factorHeight) / 2
                 obj.frame.y      = top + obj.upButton.height
             else
                 obj.frame.y = top
@@ -269,19 +268,15 @@ local function _setObjY(obj, newY)
         if obj.orientation == "horizontal" then
             obj.frame.y = top
             if obj.leftButton then
-                obj.leftButton.y          = top
-                obj.leftButton.centeredY  = top + (obj.leftButton.height  - obj._dimLeftH  * obj.leftButton.factorHeight)  / 2
-                obj.rightButton.y         = top
-                obj.rightButton.centeredY = top + (obj.rightButton.height - obj._dimRightH * obj.rightButton.factorHeight) / 2
+                obj.leftButton.y  = top
+                obj.rightButton.y = top
             end
             obj.bar.y = top
         else  -- vertical
             if obj.upButton then
                 obj.upButton.y   = top
-                obj.upButton.centeredY   = top + (obj.upButton.height  - obj._dimUpH   * obj.upButton.factorHeight)  / 2
                 obj.frame.y      = top + obj.upButton.height
                 obj.downButton.y = top + obj.original.height - obj.downButton.height
-                obj.downButton.centeredY = obj.downButton.y + (obj.downButton.height - obj._dimDownH * obj.downButton.factorHeight) / 2
             else
                 obj.frame.y = top
             end
@@ -303,7 +298,7 @@ local function _setObjX(obj, newX)
     elseif obj.objectType == "outputTextBox" then
         obj.frame.x    = math.floor(newX)
         if obj.bgSprite then obj.bgSprite.x = obj.frame.x end
-        obj.text.x = obj.frame.x + (obj.frame.width - obj.text.width) / 2
+        obj.text.x = obj.frame.x + _contentInset(obj.frame.width)
         for _, line in ipairs(obj.text.lines) do
             line.x = obj.text.x
         end
@@ -386,11 +381,13 @@ end
 -- Returns the scrollbar track and thumb geometry for a page scroll state.
 local function _pageScrollbarGeometry(state)
     local ba        = state.bodyArea
-    local isDesktop = globApp.OperatingSystem ~= "iOS" and globApp.OperatingSystem ~= "Android"
+    local isDesktop = not gdsGui_general_isTouchPlatform()
     local btnH      = isDesktop and PAGE_SB_WIDTH or 0
     local trackH    = ba.height - 2 * btnH
-    local thumbH    = math.max(PAGE_SB_MIN_THUMB,
+    local minThumb  = isDesktop and PAGE_SB_MIN_THUMB or PAGE_SB_TOUCH_FLOOR
+    local thumbH    = math.max(minThumb,
                                math.floor(trackH * ba.height / state.contentHeight))
+    thumbH = math.min(thumbH, trackH)
     local maxScrollDist = state.contentHeight - ba.height
     local scrollFrac    = (maxScrollDist > 0)
                           and ((-state.scroll.offsetY) / maxScrollDist) or 0
@@ -410,57 +407,90 @@ local function _pageScrollbarGeometry(state)
     }
 end
 
--- Returns true when (x, y) is within the page scrollbar strip.
+-- Returns true when (x, y) is within the page scrollbar strip -- padded out
+-- toward Apple HIG's 44pt touch target on touch platforms (never shrinks a
+-- thumb/track already bigger), same technique as the other two scroll
+-- indicators in this library. Desktop keeps the exact drawn strip as its hit
+-- box.
 local function _isTouchInPageScrollbar(state, x, y)
     if not _isPageScrollbarVisible(state) then return false end
     local g = _pageScrollbarGeometry(state)
-    return x >= g.x and x <= g.x + g.w and y >= g.y and y <= g.y + g.h
+    local padX = 0
+    if gdsGui_general_isTouchPlatform() then
+        padX = math.max(0, (PAGE_SB_TOUCH_FLOOR - g.w) / 2)
+    end
+    return x >= g.x - padX and x <= g.x + g.w + padX and y >= g.y and y <= g.y + g.h
 end
 
--- Draws the page-level scrollbar as a floating overlay over the body area.
+-- Draws the page-level scrollbar as a floating overlay over the body area --
+-- a thin rounded capsule (true UIScrollView-indicator shape), faded per
+-- state.pageSB.alpha (see _updatePageScrollbarFade).
 local function _drawPageScrollbar(state)
     if not _isPageScrollbarVisible(state) then return end
+    local alpha = (state.pageSB and state.pageSB.alpha) or 1
+    if alpha <= 0.001 then return end
     local g      = _pageScrollbarGeometry(state)
     local isDark = not globApp.themeTextColor or globApp.themeTextColor[1] > 0.5
     love.graphics.setScissor()
 
     -- Track
     if isDark then
-        love.graphics.setColor(0.15, 0.15, 0.15, 0.45)
+        love.graphics.setColor(0.15, 0.15, 0.15, 0.45 * alpha)
     else
-        love.graphics.setColor(0.60, 0.60, 0.60, 0.45)
+        love.graphics.setColor(0.60, 0.60, 0.60, 0.45 * alpha)
     end
-    love.graphics.rectangle("fill", g.x, g.trackY, g.w, g.trackH)
+    gdsGui_general_drawRoundedRect(g.x, g.trackY, g.w, g.trackH, g.w / 2)
 
     -- Thumb
     local isDragging = state.pageSB and state.pageSB.isDragging
     if isDragging then
-        love.graphics.setColor(isDark and 1 or 0.05, isDark and 1 or 0.05, isDark and 1 or 0.05, 1)
+        love.graphics.setColor(isDark and 1 or 0.05, isDark and 1 or 0.05, isDark and 1 or 0.05, alpha)
     elseif isDark then
-        love.graphics.setColor(0.85, 0.85, 0.85, 0.80)
+        love.graphics.setColor(0.85, 0.85, 0.85, 0.80 * alpha)
     else
-        love.graphics.setColor(0.20, 0.20, 0.20, 0.80)
+        love.graphics.setColor(0.20, 0.20, 0.20, 0.80 * alpha)
     end
-    love.graphics.rectangle("fill", g.x, g.thumbY, g.w, g.thumbH)
+    gdsGui_general_drawRoundedRect(g.x, g.thumbY, g.w, g.thumbH, g.w / 2)
 
-    -- Arrow buttons (desktop only)
+    -- Step buttons (desktop only) -- flat chevrons, no sprite art.
     if g.isDesktop then
-        _ensurePageSBImgs()
-        if _pageSBImgs then
-            local sb   = state.pageSB
-            local upAct  = sb and sb.upBtn   and sb.upBtn.isActive
-            local dnAct  = sb and sb.downBtn and sb.downBtn.isActive
-            local upImg  = upAct  and _pageSBImgs.upActive   or _pageSBImgs.upInactive
-            local dnImg  = dnAct  and _pageSBImgs.downActive or _pageSBImgs.downInactive
-            local upW, upH = upImg:getDimensions()
-            local dnW, dnH = dnImg:getDimensions()
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.draw(upImg, g.x, g.y,             0, g.w / upW, g.btnH / upH)
-            love.graphics.draw(dnImg, g.x, g.y + g.h - g.btnH, 0, g.w / dnW, g.btnH / dnH)
-        end
+        local sb    = state.pageSB
+        local upAct = sb and sb.upBtn   and sb.upBtn.isActive
+        local dnAct = sb and sb.downBtn and sb.downBtn.isActive
+        _drawPageSBChevron(g.x + g.w / 2, g.y + g.btnH / 2, "up", g.w, upAct, isDark)
+        _drawPageSBChevron(g.x + g.w / 2, g.y + g.h - g.btnH / 2, "down", g.w, dnAct, isDark)
     end
 
     love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Touch-only fade-at-rest for the page scroll indicator -- same hold/fade
+-- timing and "activity = dragging OR offset actually changed" signal as
+-- scrollBar_gdsGuiLib.lua's own _updateTableLinkedFade/outputTxtBox's
+-- _updateScrollbarFade. A page body's scrollbar is always a scroll-position
+-- indicator (never a value slider), so this applies unconditionally here.
+local function _updatePageScrollbarFade(state, dt)
+    local sb = state.pageSB
+    if not sb then return end
+    if not gdsGui_general_isTouchPlatform() then
+        sb.alpha = 1
+        return
+    end
+    if not _isPageScrollbarVisible(state) then
+        sb.alpha     = 1
+        sb.fadeTimer = 0
+        return
+    end
+    local posChanged = sb._lastFadeOffset ~= state.scroll.offsetY
+    sb._lastFadeOffset = state.scroll.offsetY
+    if sb.isDragging or posChanged then
+        sb.fadeTimer = 0
+        sb.alpha     = 1
+    else
+        sb.fadeTimer = sb.fadeTimer + dt
+        local sinceHold = sb.fadeTimer - PAGE_SB_FADE_HOLD_S
+        sb.alpha = (sinceHold <= 0) and 1 or math.max(0, 1 - sinceHold / PAGE_SB_FADE_S)
+    end
 end
 
 -- Move all body containers on a page by the current page scroll offset.
@@ -791,6 +821,10 @@ local function _layoutPage(pageName)
                     dragStartOff = 0,
                     upBtn        = { isActive = false },
                     downBtn      = { isActive = false },
+                    -- Fade-at-rest state (see _updatePageScrollbarFade) --
+                    -- unused (alpha stays 1) on desktop.
+                    alpha        = 1,
+                    fadeTimer    = 0,
                 },
             }
         else
@@ -805,10 +839,15 @@ local function _layoutPage(pageName)
                 state.pageSB = {
                     isDragging = false, dragStartY = 0, dragStartOff = 0,
                     upBtn = { isActive = false }, downBtn = { isActive = false },
+                    alpha = 1, fadeTimer = 0,
                 }
-            elseif not state.pageSB.upBtn then
-                state.pageSB.upBtn  = { isActive = false }
-                state.pageSB.downBtn = { isActive = false }
+            else
+                if not state.pageSB.upBtn then
+                    state.pageSB.upBtn  = { isActive = false }
+                    state.pageSB.downBtn = { isActive = false }
+                end
+                if state.pageSB.alpha == nil then state.pageSB.alpha = 1 end
+                state.pageSB.fadeTimer = state.pageSB.fadeTimer or 0
             end
             _applyPageScroll(pageName)
         end
@@ -1160,6 +1199,7 @@ function gdsGui_container_physicsUpdate(dt)
     -- ── Vertical page scroll ────────────────────────────────────────────────
     local state = globApp.objects.pageScrollStates[activePage]
     if state then
+        _updatePageScrollbarFade(state, dt)
         local s = state.scroll
         if not (s.isDragging or s.phase == "idle") then
             local minOff, maxOff = _pageScrollLimits(state)
