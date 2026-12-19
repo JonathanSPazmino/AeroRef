@@ -11,7 +11,7 @@
 -- entirely -- drawn procedurally now, like outputTxtBox/container's own
 -- scrollbars already were.
 local SLIDER_BLUE            = {0.00, 0.478, 1.00, 1}
-local SLIDER_TRACK_LIGHT     = {0.82, 0.82, 0.82, 1}
+local SLIDER_TRACK_LIGHT     = {0.62, 0.62, 0.64, 1}
 local SLIDER_TRACK_DARK      = {0.38, 0.38, 0.40, 1}
 local SLIDER_THUMB_DIAMETER  = 28   -- native UISlider thumb size, in px
 local TOUCH_TARGET_MIN       = 44   -- Apple HIG's minimum tappable control size
