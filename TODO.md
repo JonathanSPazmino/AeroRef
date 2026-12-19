@@ -61,8 +61,11 @@ standalone purchase.
       stays reachable once its systemType is locked. No deep-link/duplicate mechanism exists in
       this app to worry about beyond that. Still open: `appSettings.entitlements` itself can get
       out of sync with a real purchase once StoreKit exists (see the unchecked bullets below)
-- [ ] "Restore Purchases" button, and a launch-time StoreKit sync so a reinstall/new device recognizes
-      prior purchases
+- [x] "Restore Purchases" button, and a launch-time StoreKit sync so a reinstall/new device recognizes
+      prior purchases — see §3's own detailed entry on the native bridge + `main.lua` wiring. The
+      button (Settings page) always alerts on completion/failure; the launch-time sync (`love.load`)
+      runs the identical call silently (`_iapRestoreIsUserInitiated` gates the alert) so a normal
+      boot that restores nothing doesn't pop a dialog every time
 - [x] Decide bundle pricing (all systems at a discount) vs. à la carte only — both: à la carte
       per-system purchase stays the default, and a 20%-off buy-all-systems bundle is now also
       offered from the paywall (see pricing decision above)
@@ -191,14 +194,106 @@ distinct *identity* per system, not just functional cues:
 
 ## 3. In-App Purchase / App Store technical setup
 - [x] Feasibility investigated — see Appendix below. **Verdict: feasible.**
-- [ ] Pick StoreKit 1 (Objective-C++, fits existing `ios.mm` pattern, no new language) vs. StoreKit 2
-      (Swift, nicer API, needs a bridging header)
-- [ ] Link `StoreKit.framework` in `love.xcodeproj`
-- [ ] Add native purchase/restore/query functions (`ios.mm` + a small Lua-facing wrap, mirroring the
-      existing `vibrate()`/`getSafeArea()` pattern)
-- [ ] Create 5 non-consumable In-App Purchase products in App Store Connect, one per paid system
-      (no bundle product — à la carte only, per the pricing decision above)
-- [ ] Sandbox-test purchase, restore, and failure/cancel flows on-device before anything else here matters
+- [x] Pick StoreKit 1 (Objective-C++, fits existing `ios.mm` pattern, no new language) vs. StoreKit 2
+      (Swift, nicer API, needs a bridging header) — went with StoreKit 1, per the Appendix's own
+      MVP recommendation; implemented below
+- [x] Link `StoreKit.framework` in `love.xcodeproj` — added the same 4-touchpoint way
+      `UniformTypeIdentifiers.framework` was (PBXBuildFile/PBXFileReference/Frameworks build phase/
+      Frameworks group); only `love.xcodeproj` needed it, not `liblove.xcodeproj` (which compiles
+      `ios.mm` but never links — confirmed `AVFoundation`/`UniformTypeIdentifiers` aren't referenced
+      there either)
+- [x] Add native purchase/restore/query functions (`ios.mm` + a small Lua-facing wrap, mirroring the
+      existing `vibrate()`/`pickFile()` pattern) — scaffolding built across all 4 of this codebase's
+      own layers for a native iOS feature: `common/ios.h`/`ios.mm` (the actual StoreKit 1 calls:
+      `SKProductsRequest`/`SKPaymentQueue`/`SKPaymentTransactionObserver`, the observer installed via
+      a `+load` the same way `LoveIOSOpenURLSwizzler` already is, so it's registered before Lua even
+      runs), `modules/system/System.h`/`System.cpp` (the cross-platform dispatch layer, no-op on
+      non-iOS same as `pickFile`/`shareFile`), and `modules/system/wrap_System.cpp` (the Lua API:
+      `love.system.iapCanMakePayments/iapRequestProducts/iapPurchase/iapRestorePurchases`, plus two
+      poll functions, `iapPollProductsResult`/`iapPollTransaction`, generalizing `pickFileResult()`'s
+      own poll-and-clear shape to a small FIFO queue since a products request can answer several ids
+      at once and a restore can replay several past purchases in a row). Handles the one real
+      StoreKit-1-specific gotcha: `SKPayment` needs a resolved `SKProduct`, not a bare identifier
+      string, so `iapPurchase()` looks one up from a cache `iapRequestProducts()`'s own response
+      populates, and reports a clean "failed" transaction (not a silent no-op) if asked to buy
+      something never resolved first. Syntax-checked clean against the real iOS 17 SDK with ARC
+      (all 4 touched source files, plus the `love.xcodeproj` pbxproj edit through `plutil -lint`) —
+      not yet built through Xcode itself or run on-device/simulator.
+- [x] Wire `main.lua`'s paywall flow to the real bridge above, rather than just the local-flag
+      testing backdoor: `love.load()` calls `iapRequestProducts()` for every paid systemType + the
+      BUY ALL SYSTEMS bundle up front (classic StoreKit needs a resolved `SKProduct` before a
+      purchase can succeed); `love.update()` drains both poll queues every frame via a new
+      `_pollIAPEvents()`. The paywall's own buttons now call `purchaseSchematicPressed`/
+      `purchaseAllSystemsPressed` — each takes the real `iapPurchase()` path when
+      `iapCanMakePayments()` says the device/account actually can, falling back to the existing
+      Simulate Purchase testing backdoor (`simulatePurchaseSchematic`/
+      `simulatePurchaseAllSystemsPressed`, unchanged) on every platform/build without a working
+      native binding yet (desktop, or iOS before this ships). `_openSchematicPaywall`'s own body
+      text now only shows the "no real payment is processed" line in that same fallback case — it
+      would otherwise be a false claim on a build that can really charge a card. A new
+      `_handleIAPTransaction` resolves each StoreKit event: "purchased"/"restored" flips the same
+      `appSettings.entitlements` flag `unlockSystemTypeForTesting` always did (factored both onto a
+      shared `_grantEntitlement`), "cancelled" is silent (the user backed out themselves), "failed"/
+      "restorefailed" surface via `gdsGui_choiceMenu_open`. Added a RESTORE PURCHASES row to the
+      Settings page (reuses the paywall's own generic `button_continue_*.png` icon — no dedicated
+      sprite exists yet) wired to a new `restorePurchasesPressed`, plus a silent equivalent call in
+      `love.load()` for the launch-time sync half — `_iapRestoreIsUserInitiated` tells
+      `_handleIAPTransaction` which of the two triggered a given restore, so only the user-tapped
+      one ever pops a "Restore complete."/failed alert; the boot-time one unlocks whatever it finds
+      just as silently, closing §1's own "Restore Purchases button + launch-time sync" item below.
+      Product ids are derived mechanically from `SCHEMATIC_CATALOG`'s
+      own systemType strings (`_iapProductIdForSystemType`), never hand-counted — see the Appendix's
+      now-corrected stale "5 products" note. Verified: `main.lua` parses clean
+      (`loadfile` under luajit) and the unpatched `love 12.0` boots and navigates normally with
+      every new call site correctly no-op'd (its stock `love.system` has none of the new functions
+      yet). Real purchase flow confirmed live in the Simulator (see the item below): paywall showed
+      the real BUY copy/price, the native StoreKit Testing purchase sheet appeared, confirming it
+      actually unlocked the system.
+- [x] Added a local `AeroRef.storekit` Xcode StoreKit Testing config (`platform/xcode/`) — one
+      `NonConsumable` product per current paid `SCHEMATIC_CATALOG` systemType (10) plus the bundle
+      (11 total), ids hand-verified to match `_iapProductIdForSystemType`'s own derivation exactly
+      via a live `luajit` run, not just eyeballed. Placeholder pricing only ($4.99 each / $39.99
+      bundle — TODO.md's own pricing decision above is still TBD at ship time). Added as a project
+      file reference (`love.xcodeproj`, alongside `love.entitlements`) and wired into the
+      `love-ios.xcscheme`'s `LaunchAction`/`TestAction` via `StoreKitConfigurationFileReference`.
+      That scheme file (and the rest of `xcshareddata/`) is untracked/gitignored in this checkout,
+      generated by the `gds love2d` tooling rather than committed — a future `-inject`/`-xcode`
+      run, or a fresh clone, could regenerate it without this wiring; if Xcode doesn't show the
+      config auto-selected, set it manually once via Scheme Editor → Run/Test → Options → StoreKit
+      Configuration (trivial, just flagging the schema's exact XML shape wasn't verified against a
+      live Xcode session from here).
+- [x] Xcode build + Simulator smoke test, purchase path: built via the `gds love2d -pack/-inject/
+      -xcode` pipeline, ran on an iOS Simulator against the local `AeroRef.storekit` config. Opened
+      a locked paid system on a real (non-demo) aircraft — paywall correctly showed the real BUY
+      copy, not the simulate-purchase fallback text (confirms `iapCanMakePayments()` and
+      `iapRequestProducts()` both resolved correctly). Tapped BUY → the native StoreKit Testing
+      purchase sheet appeared → confirmed it → entitlement granted. In-app Lua unit test suite
+      (the `gdsGui_dev_testExecute` one, unrelated to this native path) also re-run clean after the
+      `_grantEntitlement`/`_landOnUnlockedSystem` refactor. Console log showed only expected/benign
+      noise (`shouldAddStorePayment:` — an optional promoted-IAP delegate method this app doesn't
+      need; assorted CoreAudio/Core Foundation Simulator noise unrelated to StoreKit). The
+      `love-ios.xcscheme`'s `StoreKitConfigurationFileReference` was confirmed live too: Xcode
+      itself rewrote/normalized it on open (scheme version bumped 1.7→1.8, path corrected), which
+      only happens for a reference Xcode actually recognized and resolved.
+- [x] Same smoke test for restore and cancel — both confirmed live, same session. Cancel: dismissing
+      the purchase sheet instead of confirming silently returned to the paywall, no alert (the
+      `"cancelled"` status in `_handleIAPTransaction`). Restore: re-locked via Settings' RESET APP
+      (FRESH INSTALL), then RESTORE PURCHASES re-granted the entitlement with no new purchase sheet
+      — confirms `_iapRestoreIsUserInitiated` correctly drove the "Restore complete." alert this
+      time (user-tapped), and that `iapRestorePurchases()`/the `"restored"` transaction status both
+      work. Still unexercised: a forced failure (Xcode's Debug menu → StoreKit → Manage Transactions
+      can inject one) — the one `_handleIAPTransaction` branch (`"failed"`/`"restorefailed"`) never
+      actually fired yet. Lower priority: a `"failed"` purchase and a declined/cancelled purchase
+      are the main real-world case, which cancel above already covers; an outright StoreKit error is
+      rare and its handling (`gdsGui_choiceMenu_open` with the error message) is the same simple
+      alert path already proven for every other failure message in this codebase.
+- [ ] Create one non-consumable In-App Purchase product per paid `SCHEMATIC_CATALOG` systemType in App
+      Store Connect (no bundle product — à la carte only, per the pricing decision above; count is
+      whatever the catalog currently has, not a fixed number — see the stale "5" note above), ids
+      matching `AeroRef.storekit`'s own `productID` fields exactly
+- [ ] Sandbox-test purchase, restore, and failure/cancel flows on-device against the REAL App Store
+      Connect products above (distinct from the local `.storekit` pass two items up, which is done)
+      — before anything else here matters
 - [ ] Receipt validation: on-device/local-flag is fine for this scale — make the call explicitly
 - [x] Price tier decision — separate per-system price, à la carte, no bundle (OXYGEN free); exact
       numbers TBD at ship time

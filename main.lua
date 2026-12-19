@@ -1693,6 +1693,35 @@ function _paidSystemTypes()
     return types
 end
 
+-- Real App Store Connect/StoreKit product id for one paid systemType --
+-- derived mechanically from SCHEMATIC_CATALOG's own systemType string
+-- (lowercased, spaces -> underscores) rather than hand-maintained, so a
+-- catalog addition/rename can never silently drift out of sync with the
+-- ids this app actually asks StoreKit to resolve/buy (see TODO.md §3's own
+-- note on the Appendix's stale "5 products" count for exactly the kind of
+-- drift this avoids). Must match the local .storekit testing config's own
+-- productID fields exactly -- see AeroRef.storekit.
+function _iapProductIdForSystemType(systemType)
+    return "com.gds.aeroref.system." .. systemType:lower():gsub(" ", "_")
+end
+
+-- BUY ALL SYSTEMS -20%! bundle product id (see purchaseAllSystemsPressed,
+-- below SCHEMATIC_PAYWALL CALLBACKS). Not local: see this function's own
+-- comment on main.lua's 200-local ceiling.
+_IAP_BUNDLE_PRODUCT_ID = "com.gds.aeroref.bundle.allsystems"
+
+-- Reverse lookup for _handleIAPTransaction/_pollIAPEvents, which only ever
+-- hear back a bare product id string from StoreKit. "__BUNDLE__" is a
+-- sentinel, never a real systemType -- every caller already branches on it
+-- explicitly before treating a result as one.
+function _iapSystemTypeForProductId(productId)
+    if productId == _IAP_BUNDLE_PRODUCT_ID then return "__BUNDLE__" end
+    for _, systemType in ipairs(_paidSystemTypes()) do
+        if _iapProductIdForSystemType(systemType) == productId then return systemType end
+    end
+    return nil
+end
+
 -- Per-systemType paid-feature gate (TODO.md §1): OXYGEN is always
 -- accessible, no matter what appSettings.entitlements says (or whether it's
 -- even been initialized yet -- see love.load's nil-guard below); every other
@@ -7670,6 +7699,37 @@ function love.load()
     -- _colorForSource), not in appSettings.
     _syncPaidLoadingScreenSkip()
 
+    -- Resolves real App Store product info (price/title) for every paid
+    -- systemType plus the bundle, up front -- same "as early as possible"
+    -- reasoning StoreKit's own guidance gives for registering the
+    -- transaction observer (see ios.mm's own comment on LoveIAPAutoObserver).
+    -- Classic StoreKit also can't build a payment from a bare identifier,
+    -- so this must run (and its response land via _pollIAPEvents in
+    -- love.update) before purchaseSchematicPressed/purchaseAllSystemsPressed
+    -- can succeed for any system. Absent entirely off iOS (or before the
+    -- native StoreKit bridge is linked at all), same guard every other
+    -- love.system.* custom binding in this file already uses.
+    if love.system.iapRequestProducts then
+        local ids = { _IAP_BUNDLE_PRODUCT_ID }
+        for _, systemType in ipairs(_paidSystemTypes()) do
+            table.insert(ids, _iapProductIdForSystemType(systemType))
+        end
+        love.system.iapRequestProducts(ids)
+    end
+
+    -- Launch-time StoreKit sync (TODO.md §1) -- a reinstall/new device has
+    -- no local appSettings.entitlements at all, so without this a past
+    -- non-consumable purchase would silently look un-owned until the user
+    -- thinks to go find the RESTORE PURCHASES row themselves. Silent same
+    -- as restorePurchasesPressed's own underlying call -- only
+    -- _iapRestoreIsUserInitiated being false here is what keeps this from
+    -- popping a "Restore complete." dialog on every single boot (see
+    -- _handleIAPTransaction).
+    if love.system.iapRestorePurchases then
+        _iapRestoreIsUserInitiated = false
+        love.system.iapRestorePurchases()
+    end
+
     -- Loads the aircraft/systems store (see _loadSchematicStoreSafely for the
     -- corrupt-file/backup fallback chain this now goes through); migrates a
     -- pre-existing single-design save (from before projects existed) or a
@@ -8340,6 +8400,27 @@ function love.load()
         "Sprites/button_checkbox_deactivated.png",
         settingsBtnX, settingsRowY2, "RT", settingsCheckboxSize, settingsCheckboxSize,
         "volumeUnitLitersSelected", globApp.BUTTON_STATES.RELEASED, true, "volumeUnitSettings"
+    )
+
+    -- RESTORE PURCHASES -- required by App Store review guidelines for any
+    -- app selling non-consumable IAP (TODO.md §1's own unchecked item on
+    -- this): lets a user who reinstalled/switched devices get back access
+    -- they already paid for. Reuses the paywall's own generic "continue"
+    -- icon (button_continue_*.png) -- no dedicated sprite exists for this
+    -- yet, and the icon carries no baked-in text of its own to contradict.
+    -- See restorePurchasesPressed (SCHEMATIC PAYWALL CALLBACKS) -- a no-op
+    -- on any platform/build without a native IAP binding, so this row is
+    -- harmless (if unhelpful) there too, not hidden outright.
+    gdsGui_container_create("restorePurchasesSettings", "Settings", "PURCHASES", 32, 0)
+    gdsGui_outputTxtBox_create("restorePurchasesLabel", "Settings", nil,
+        12, settingsRowY, "LT", settingsLabelW, settingsLabelH,
+        {1, 1, 1, 1}, "RESTORE PURCHASES", settingsFontSize, "restorePurchasesSettings"
+    )
+    gdsGui_button_create("restorePurchasesBtn", "Settings", "pushonoff",
+        "Sprites/button_continue_pressed.png", "Sprites/button_continue_released.png",
+        "Sprites/button_continue_deactivated.png",
+        settingsBtnX, settingsRowY, "RT", settingsCheckboxSize, settingsCheckboxSize,
+        "restorePurchasesPressed", globApp.BUTTON_STATES.RELEASED, true, "restorePurchasesSettings"
     )
 
     -- TESTING (DEV ONLY) panel -- every row in it is dev/debug-only tooling
@@ -9113,6 +9194,13 @@ function love.update(dt)
         if path and path ~= "" then
             _importAircraftFile(_AIRCRAFT_OPENED_FILE_PENDING)
         end
+    end
+
+    -- Drains the native IAP result queues (see _pollIAPEvents' own
+    -- comment, below SCHEMATIC PAYWALL CALLBACKS). Absent entirely off
+    -- iOS, same guard as every other love.system.* custom binding above.
+    if love.system.iapPollTransaction then
+        _pollIAPEvents()
     end
 
     -- Consumed exactly once, on the very first tick -- see
@@ -10050,7 +10138,7 @@ function createSchematicPaywallObjects()
         "Sprites/button_paywallBuyAll_deactivated.png",
         hdrCX, _PAYWALL_PREVIEW_TOP + _PAYWALL_PREVIEW_HEIGHT + 16 + 160 + 16, "CT",
         buyAllBtnW, buyAllBtnH,
-        "simulatePurchaseAllSystemsPressed", globApp.BUTTON_STATES.RELEASED, true, "paywallPanel"
+        "purchaseAllSystemsPressed", globApp.BUTTON_STATES.RELEASED, true, "paywallPanel"
     )
 
     gdsGui_pageFooter_create("paywall_footer", thisPageName, pageFootH, {0.15, 0.15, 0.20, 1})
@@ -10058,7 +10146,7 @@ function createSchematicPaywallObjects()
         "Sprites/button_continue_pressed.png", "Sprites/button_continue_released.png",
         "Sprites/button_continue_deactivated.png",
         btnX1, footBtnY, "CC", footBtnW, footBtnH,
-        "simulatePurchaseSchematic", globApp.BUTTON_STATES.RELEASED, true, "paywall_footer"
+        "purchaseSchematicPressed", globApp.BUTTON_STATES.RELEASED, true, "paywall_footer"
     )
     gdsGui_button_create("paywallCancel", thisPageName, "pushonoff",
         "Sprites/button_cancel_pressed.png", "Sprites/button_cancel_released.png",
@@ -10322,6 +10410,25 @@ _paywallTargetSystemId = nil
 -- _paywallTargetSystemType's own comment on main.lua's 200-local ceiling.
 _paywallPreview = nil
 
+-- Real StoreKit product info (price/title), keyed by systemType --
+-- populated by _pollIAPEvents from whatever iapRequestProducts() resolves
+-- (requested at app load, see love.load), read by _openSchematicPaywall to
+-- show a real localized price instead of a generic message. "__BUNDLE__"
+-- is the one non-systemType key (see _IAP_BUNDLE_PRODUCT_ID). Empty until
+-- the store actually answers -- on a platform/build with no native IAP
+-- binding, stays empty forever, which is fine: _openSchematicPaywall only
+-- ever consults it after already confirming iapCanMakePayments() is true.
+_iapProductInfo = {}
+
+-- True only while a restore is in flight because the user tapped Settings'
+-- RESTORE PURCHASES row (restorePurchasesPressed) -- false for love.load's
+-- own silent launch-time sync call. _handleIAPTransaction reads this to
+-- decide whether a restorefinished/restorefailed event deserves an alert:
+-- the user-tapped case should always confirm one way or the other, but the
+-- launch-time sync firing a "Restore complete." dialog on every single
+-- boot (most of which restore nothing at all) would be obnoxious.
+_iapRestoreIsUserInitiated = false
+
 -- Layout constants for the hero-preview rect createSchematicPaywallObjects/
 -- _drawSchematicPaywallPreview both read, so the body text's own layout can
 -- never drift out of sync with where the preview actually draws.
@@ -10411,9 +10518,26 @@ function _openSchematicPaywall(systemType, systemId)
     _paywallTargetSystemId = systemId
     _paywallPreview = _buildPaywallPreview(systemType)
     gdsGui_outputTxtBox_setText("paywall_pageTitle", "UNLOCK " .. (systemType or "SYSTEM"))
-    gdsGui_outputTxtBox_setText("paywallBodyText",
-        (systemType or "This system") .. " is a premium feature.\n\n" ..
-        "This build lets you simulate the purchase to unlock it for testing — no real payment is processed.")
+
+    -- A real purchase is actually possible on this device/build
+    -- (purchaseSchematicPressed below takes that path too) -- the body
+    -- text must say so truthfully instead of claiming "no real payment is
+    -- processed" while actually charging a real card. Falls back to the
+    -- existing simulate-only message on every platform/build without a
+    -- working native IAP binding yet (desktop, or iOS before StoreKit is
+    -- wired up) -- the ONLY case that message is still accurate.
+    local bodyText
+    if love.system.iapCanMakePayments and love.system.iapCanMakePayments() then
+        local info = systemType and _iapProductInfo[systemType]
+        local priceSuffix = (info and info.price and info.price ~= "") and (" -- " .. info.price) or ""
+        bodyText = (systemType or "This system") .. " is a premium feature" .. priceSuffix .. ".\n\n" ..
+            "Tap CONTINUE below to purchase."
+    else
+        bodyText = (systemType or "This system") .. " is a premium feature.\n\n" ..
+            "This build lets you simulate the purchase to unlock it for testing — no real payment is processed."
+    end
+    gdsGui_outputTxtBox_setText("paywallBodyText", bodyText)
+
     gdsGui_page_switch("LoadingPaywall", 8, 2, false)
 end
 
@@ -10427,8 +10551,14 @@ end
 -- -- no real payment is ever processed. Separated from
 -- simulatePurchaseSchematic() (which also navigates) so the flag-setting
 -- logic itself is directly unit-testable.
-function unlockSystemTypeForTesting(systemType)
-    if not systemType then return false end
+-- Core entitlement-grant: flips one systemType's appSettings.entitlements
+-- flag and persists, nothing else. Shared by unlockSystemTypeForTesting
+-- below (the Simulate Purchase testing backdoor) AND _handleIAPTransaction
+-- (a real StoreKit "purchased"/"restored" event) -- both just need this
+-- same flip, the real one just reaches it asynchronously, from a poll,
+-- instead of synchronously from a button press.
+function _grantEntitlement(systemType)
+    if not systemType then return end
     -- QoL flag only (see _syncPaidLoadingScreenSkip) -- once the user has
     -- bought ANYTHING, every page transition stops parking on the artificial
     -- loading screen. Not a per-system gate; _isSystemTypeEntitled/
@@ -10437,6 +10567,11 @@ function unlockSystemTypeForTesting(systemType)
     appSettings.entitlements[systemType] = true
     _syncPaidLoadingScreenSkip()
     _saveAppSettings()
+end
+
+function unlockSystemTypeForTesting(systemType)
+    if not systemType then return false end
+    _grantEntitlement(systemType)
     return appSettings.entitlements[systemType]
 end
 
@@ -10777,6 +10912,18 @@ function simulatePurchaseSchematic()
     local systemType = _paywallTargetSystemType
     local systemId = _paywallTargetSystemId
     unlockSystemTypeForTesting(systemType)
+    _landOnUnlockedSystem(systemType, systemId)
+end
+
+-- The "land straight into what you just unlocked" tail, shared by
+-- simulatePurchaseSchematic above AND _handleIAPTransaction below (a real
+-- StoreKit purchase finishing) -- extracted so both reach the exact same
+-- outcome rather than two copies drifting apart. Clears the paywall's own
+-- global state first (same order simulatePurchaseSchematic always used),
+-- so callers must snapshot systemType/systemId into locals BEFORE calling
+-- this if they still need them afterward -- same reason
+-- simulatePurchaseSchematic itself already did that above.
+function _landOnUnlockedSystem(systemType, systemId)
     _paywallTargetSystemType = nil
     _paywallTargetSystemId = nil
     _paywallPreview = nil
@@ -10837,6 +10984,125 @@ function cancelSchematicPaywall()
     _paywallTargetSystemId = nil
     _paywallPreview = nil
     navGoToAircraftSystems()
+end
+
+-- Real StoreKit purchase for the system the paywall is currently open for
+-- (createSchematicPaywallObjects's own "paywallSimulatePurchase" button,
+-- despite its name, wires here now, not simulatePurchaseSchematic
+-- directly). Only takes the real path when love.system.iapPurchase exists
+-- AND the device/account can actually make payments
+-- (iapCanMakePayments()) -- otherwise falls straight back to the Simulate
+-- Purchase testing backdoor this button always was, covering every
+-- platform/build without a working native IAP binding yet (desktop, or an
+-- iOS build before StoreKit is linked). Asynchronous either way on the
+-- real path: nothing is unlocked here -- _handleIAPTransaction below lands
+-- the purchase once StoreKit actually reports it finished, same
+-- "_landOnUnlockedSystem" outcome the synchronous simulate path reaches
+-- immediately.
+function purchaseSchematicPressed()
+    if love.system.iapPurchase and love.system.iapCanMakePayments and love.system.iapCanMakePayments() then
+        love.system.iapPurchase(_iapProductIdForSystemType(_paywallTargetSystemType))
+        return
+    end
+    simulatePurchaseSchematic()
+end
+
+-- Real StoreKit purchase of the BUY ALL SYSTEMS -20% bundle -- see
+-- purchaseSchematicPressed's own comment for the fallback/async shape,
+-- identical here.
+function purchaseAllSystemsPressed()
+    if love.system.iapPurchase and love.system.iapCanMakePayments and love.system.iapCanMakePayments() then
+        love.system.iapPurchase(_IAP_BUNDLE_PRODUCT_ID)
+        return
+    end
+    simulatePurchaseAllSystemsPressed()
+end
+
+-- Settings page's RESTORE PURCHASES row (required by App Store review
+-- guidelines for any app selling non-consumable IAP, so a reinstall/new
+-- device can get back access already paid for, without a receipt sitting
+-- around locally). No-op on a platform/build with no native IAP binding --
+-- there's nothing to restore there anyway. Asynchronous: each restored
+-- purchase, and the final restorefinished/restorefailed marker, surfaces
+-- through _handleIAPTransaction below exactly like a fresh purchase would.
+function restorePurchasesPressed()
+    if love.system.iapRestorePurchases then
+        _iapRestoreIsUserInitiated = true
+        love.system.iapRestorePurchases()
+    end
+end
+
+-- Drains both native IAP result queues every frame (see common/ios.h's own
+-- doc comments on iapPollProductsResult/iapPollTransaction for why each is
+-- a small queue, not a single slot) -- called from love.update under the
+-- same "absent entirely off iOS" guard every other love.system.* custom
+-- binding in this file already uses, just split into its own function
+-- since there's more than a one-line poll to do here.
+function _pollIAPEvents()
+    while true do
+        local products = love.system.iapPollProductsResult()
+        if not products then break end
+        for _, info in ipairs(products) do
+            local systemType = _iapSystemTypeForProductId(info.id)
+            if systemType then _iapProductInfo[systemType] = info end
+        end
+    end
+
+    while true do
+        local event = love.system.iapPollTransaction()
+        if not event then break end
+        _handleIAPTransaction(event)
+    end
+end
+
+-- One real StoreKit transaction/purchase event -- see common/ios.h's own
+-- doc comment on iapPollTransaction for the possible event.status values.
+function _handleIAPTransaction(event)
+    local systemType = event.productId and _iapSystemTypeForProductId(event.productId)
+
+    if event.status == "purchased" or event.status == "restored" then
+        if systemType == "__BUNDLE__" then
+            for _, st in ipairs(_paidSystemTypes()) do
+                _grantEntitlement(st)
+            end
+        elseif systemType then
+            _grantEntitlement(systemType)
+        end
+
+        -- Only a freshly-finished PURCHASE of whatever the paywall is
+        -- CURRENTLY open for (not a background restore replaying old
+        -- purchases, e.g. right after app launch, and not some other
+        -- system's purchase finishing late) lands the user straight into
+        -- the canvas -- the same outcome simulatePurchaseSchematic's
+        -- testing backdoor already gives, via the same
+        -- _landOnUnlockedSystem tail. The bundle case lands on whichever
+        -- single system the paywall tile was actually opened for, same as
+        -- simulatePurchaseAllSystemsPressed's existing delegate-to-
+        -- simulatePurchaseSchematic behavior.
+        local targetsOpenPaywall = _paywallTargetSystemType ~= nil
+            and (systemType == _paywallTargetSystemType or systemType == "__BUNDLE__")
+        if event.status == "purchased" and targetsOpenPaywall then
+            local landSystemType = _paywallTargetSystemType
+            local landSystemId = _paywallTargetSystemId
+            _landOnUnlockedSystem(landSystemType, landSystemId)
+        end
+    elseif event.status == "failed" then
+        gdsGui_choiceMenu_open("Purchase failed" .. (event.errorMessage and (": " .. event.errorMessage) or "."),
+            {"OK"}, nil, nil)
+    elseif event.status == "restorefailed" then
+        if _iapRestoreIsUserInitiated then
+            gdsGui_choiceMenu_open("Restore failed" .. (event.errorMessage and (": " .. event.errorMessage) or "."),
+                {"OK"}, nil, nil)
+        end
+        _iapRestoreIsUserInitiated = false
+    elseif event.status == "restorefinished" then
+        if _iapRestoreIsUserInitiated then
+            gdsGui_choiceMenu_open("Restore complete.", {"OK"}, nil, nil)
+        end
+        _iapRestoreIsUserInitiated = false
+    end
+    -- "cancelled": the user backed out of the payment sheet themselves --
+    -- deliberately silent, same as tapping CANCEL on the paywall itself.
 end
 
 -------------------------------------------------------------------------------
