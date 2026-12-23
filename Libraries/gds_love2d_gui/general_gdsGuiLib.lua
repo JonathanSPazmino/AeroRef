@@ -620,6 +620,25 @@ end
 
 local _sdf = { failed = false, shader = nil }
 
+-- A 0..1 unit quad WITH explicit texture coordinates, drawn scaled to
+-- (x, y, w, h). The SDF shaders below derive each fragment's position from
+-- tc; LÖVE 12 gives love.graphics.rectangle 0..1 texcoords, but LÖVE 11
+-- (the Windows desktop build) gives untextured primitives none (tc == 0
+-- everywhere), which put every pixel outside the shape and drew nothing.
+-- A mesh carries its own UVs identically on both versions.
+local _unitQuad = nil
+local function _drawUnitQuad(x, y, w, h)
+	if not _unitQuad then
+		_unitQuad = love.graphics.newMesh({
+			{0, 0, 0, 0, 1, 1, 1, 1},
+			{1, 0, 1, 0, 1, 1, 1, 1},
+			{1, 1, 1, 1, 1, 1, 1, 1},
+			{0, 1, 0, 1, 1, 1, 1, 1},
+		}, "fan", "static")
+	end
+	love.graphics.draw(_unitQuad, x, y, 0, w, h)
+end
+
 function _sdf.ensureShader()
 	if _sdf.failed then return false end
 	if _sdf.shader then return true end
@@ -657,7 +676,7 @@ function gdsGui_general_drawRoundedRect(x, y, w, h, radius)
 	_sdf.shader:send("radius", radius)
 	_sdf.shader:send("softness", 0)
 	love.graphics.setShader(_sdf.shader)
-	love.graphics.rectangle("fill", x, y, w, h)
+	_drawUnitQuad(x, y, w, h)
 	love.graphics.setShader(prevShader)
 end
 
@@ -684,7 +703,7 @@ function gdsGui_general_drawShadow(x, y, w, h, radius, ox, oy, blur, alpha)
 	_sdf.shader:send("softness", blur)
 	love.graphics.setShader(_sdf.shader)
 	love.graphics.setColor(0, 0, 0, alpha)
-	love.graphics.rectangle("fill", x + ox - pad, y + oy - pad, w + pad * 2, h + pad * 2)
+	_drawUnitQuad(x + ox - pad, y + oy - pad, w + pad * 2, h + pad * 2)
 	love.graphics.setShader(prevShader)
 	love.graphics.setColor(pr, pg, pb, pa)
 end
@@ -766,7 +785,7 @@ function gdsGui_general_drawRoundedRectGradient(x, y, w, h, radius, topColor, hi
 	_sdfGrad.shader:send("bottomColor", {bottomColor[1], bottomColor[2], bottomColor[3], bottomColor[4] or 1})
 	_sdfGrad.shader:send("highlightPos", highlightPos or 0.3)
 	love.graphics.setShader(_sdfGrad.shader)
-	love.graphics.rectangle("fill", x, y, w, h)
+	_drawUnitQuad(x, y, w, h)
 	love.graphics.setShader(prevShader)
 end
 
