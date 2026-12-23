@@ -709,6 +709,26 @@ _SWITCH_TERMINALS = {
     { x = 0, y =  0.42, exitX = 0, exitY =  1 },
 }
 
+-- Every piped system's non-directional valve (SHUTOFF VALVE, FUEL SHUTOFF
+-- VALVE, BLEED VALVE, OUTFLOW VALVE, PACK VALVE, ...): a gate across a
+-- pipe, its walls running the full height of the art. Index 1 is the
+-- no-flow position, same convention as _SWITCH_SPRITE_PATHS, which for a
+-- valve is the CLOSED art; index 2, the flowing position, is the OPEN art.
+-- While the open art shows, the library draws control_fluidValveFluid.png
+-- under it in the connected pipe's own fluid color (see
+-- gdsGui_schematic_setControlFluidSprite). Globals, not locals: this file
+-- sits at Lua's 200-local ceiling.
+_FLUID_VALVE_SPRITE_PATHS = {"Sprites/control_fluidValveClosed.png", "Sprites/control_fluidValveOpen.png"}
+_FLUID_VALVE_FLUID_SPRITE_PATH = "Sprites/control_fluidValveFluid.png"
+gdsGui_schematic_setControlFluidSprite(_FLUID_VALVE_SPRITE_PATHS[2], _FLUID_VALVE_FLUID_SPRITE_PATH, _FLUID_VALVE_SPRITE_PATHS[1])
+
+-- The fluid art runs the sprite's full height, so the two ports sit at
+-- its top and bottom edges, where the fluid ends.
+_FLUID_VALVE_TERMINALS = {
+    { x = 0, y = -0.5, exitX = 0, exitY = -1 },
+    { x = 0, y =  0.5, exitX = 0, exitY =  1 },
+}
+
 -- A BUS's load: entity.loads, an array of {name, amps} added one at a time
 -- from its own PROPERTIES menu's "+ ADD LOAD" row (or the catalog's LIGHT/
 -- MOTOR/HEATER shortcuts — see _openLoadPropertiesGrid) and shown summed in
@@ -793,7 +813,7 @@ local SCHEMATIC_CATALOG = {
         -- HYDRAULIC/FUEL's own SHUTOFF VALVE.
         { label = "SHUTOFF VALVE", abbrev = "OSOV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- A branch-mounted supply-pressure readout, not a through-flow point
         -- -- modeled as a dead-end "sink" tap off the line, same role
         -- vocabulary RELIEF VALVE above and HYDRAULIC's own ACTUATOR give a
@@ -994,7 +1014,7 @@ local SCHEMATIC_CATALOG = {
         -- 3rd detent rather than a special case.
         { label = "SHUTOFF VALVE", abbrev = "HSOV", kind = "control",
           presets = { {"CLOSED", "OPEN"}, {"CLOSED", "OPEN", "AUTO"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- componentType "source", not "sink" -- same role FUEL TANK plays
         -- one system over (model/graph.lua's own role-vocabulary comment
         -- already lists "a fuel/hydraulic tank" as a source example), and
@@ -1103,7 +1123,7 @@ local SCHEMATIC_CATALOG = {
           terminals = _EJECTOR_TERMINALS },
         { label = "FUEL SHUTOFF VALVE", abbrev = "FSOV", kind = "control",
           presets = { {"CLOSED", "OPEN"}, {"CLOSED", "OPEN", "AUTO"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         { label = "ENGINE", abbrev = "ENGN", kind = "element", shapeType = "rect",
           defaultProperties = {"FUEL FLOW"}, gridW = 3, gridH = 2, componentType = "sink" },
     }},
@@ -1157,7 +1177,7 @@ local SCHEMATIC_CATALOG = {
         -- ELECTRICAL's own SWITCH (the valve body IS the control; there's
         -- no separate static "valve element" + "switch control" pair).
         { label = "BLEED VALVE", abbrev = "BVLV", kind = "control", presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- TODO.md §4's catalog sweep: this system had no "sink"-tagged item
         -- at all (see _openFundamentalsMenu's own comment, which already
         -- flagged this as "deliberately blank for now, not a bug" rather
@@ -1209,7 +1229,7 @@ local SCHEMATIC_CATALOG = {
         -- cabin air escape, closed holds pressure, same role SHUTOFF
         -- VALVE/BLEED VALVE play in their own systems.
         { label = "OUTFLOW VALVE", abbrev = "OFVL", kind = "control", presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
         -- design as HYDRAULIC's own MANIFOLD above (see that entry's own
         -- comment) — this system's first "path" element, splitting one
@@ -1257,7 +1277,7 @@ local SCHEMATIC_CATALOG = {
         -- bottle) until switched (FIRED, agent released downstream).
         { label = "DISCHARGE VALVE", abbrev = "FPDV", kind = "control",
           presets = { {"ARMED", "FIRED"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
         -- design as every other system's own MANIFOLD above (see
         -- HYDRAULIC's own entry for the full comment) -- one trunk duct
@@ -1386,7 +1406,7 @@ local SCHEMATIC_CATALOG = {
         -- BLEED VALVE.
         { label = "OIL SHUTOFF VALVE", abbrev = "PPSO", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- The consuming end itself -- oil is used up lubricating/cooling the
         -- engine's own bearings and galleries and never returns to this
         -- circuit the same way, same "consuming end" role FUEL's own ENGINE
@@ -1428,7 +1448,7 @@ local SCHEMATIC_CATALOG = {
         -- every other system's own SHUTOFF VALVE/BLEED VALVE.
         { label = "ANTI-ICE VALVE", abbrev = "IRAV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- A second, separate shutoff for the engine cowl/inlet's own
         -- anti-ice tap -- real airframes gate wing and engine anti-ice
         -- independently (an engine can run cowl anti-ice through an icing
@@ -1436,7 +1456,7 @@ local SCHEMATIC_CATALOG = {
         -- its own control rather than ANTI-ICE VALVE doing double duty.
         { label = "ENGINE ANTI-ICE VALVE", abbrev = "IREV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- No defaultProperties — PRESSURE is sensed, not authored (same
         -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
         -- gives).
@@ -1579,7 +1599,7 @@ local SCHEMATIC_CATALOG = {
         -- VALVE.
         { label = "PACK VALVE", abbrev = "ACPV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- The air cycle machine itself -- non-user-operated and nothing to
         -- switch (PACK VALVE above already gates whether bleed air reaches
         -- it at all), so an element rather than a control, same "just
@@ -1603,7 +1623,7 @@ local SCHEMATIC_CATALOG = {
         -- above (and every other system's own SHUTOFF VALVE) uses.
         { label = "TRIM AIR VALVE", abbrev = "ACTV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
-          spritePaths = _SWITCH_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _SWITCH_TERMINALS },
+          spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
         -- design as every other system's own MANIFOLD above (see
         -- HYDRAULIC's own entry for the full comment) -- one trunk duct
@@ -2883,6 +2903,21 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
+    -- Valves in a piped system saved while they still wore the electrical
+    -- SWITCH art: move them to the valve art and its top/bottom ports.
+    -- Every _SWITCH_SPRITE_PATHS control a piped system's catalog places is
+    -- one of these valves.
+    if catalogEntry and catalogEntry.pipeConnectors then
+        for _, c in ipairs(sys.controls) do
+            if type(c.spritePaths) == "table" and c.spritePaths[1] == _SWITCH_SPRITE_PATHS[1]
+               and c.spritePaths[2] == _SWITCH_SPRITE_PATHS[2] then
+                c.spritePaths = { _FLUID_VALVE_SPRITE_PATHS[1], _FLUID_VALVE_SPRITE_PATHS[2] }
+                c.terminals = copyPorts(_FLUID_VALVE_TERMINALS)
+                bump("updated valve(s) to fluid-valve artwork")
+            end
+        end
+    end
+
     for what, n in pairs(counts) do report(what .. " (" .. n .. ")") end
 end
 
@@ -3211,8 +3246,18 @@ end
 -- the plan's open design question flags a per-catalog-item
 -- closedPositionLabels table as a possible refinement, but a hard-coded
 -- literal check is the stated Phase 1 baseline, not a stand-in for it.
+--
+-- A fluid valve (wearing _FLUID_VALVE_SPRITE_PATHS) is the opposite of an
+-- electrical switch: an OPEN valve passes fluid, a CLOSED one blocks it.
+-- Its flowing positions are OPEN and FIRED (FIRE PROTECTION's DISCHARGE
+-- VALVE); CLOSED, ARMED and AUTO block. Callers passing a stand-in table
+-- must carry the control's spritePaths along for this check.
 local function _isActivePosition(control)
     local label = control.positions and control.positions[control.detentIndex + 1]
+    local sprites = control.spritePaths
+    if type(sprites) == "table" and sprites[2] == _FLUID_VALVE_SPRITE_PATHS[2] then
+        return label == "OPEN" or label == "FIRED" or label == "ON"
+    end
     return label == "ON" or label == "CLOSED"
 end
 
@@ -3258,7 +3303,7 @@ local function _gateAndSourceStatesForDetents(canvas, componentTypes, detents)
         if componentTypes[e.id] == "source" then sourceStates[e.id] = true end
     end
     for _, c in ipairs(canvas.controls) do
-        local isActive = _isActivePosition({ positions = c.positions, detentIndex = detents[c.id] or c.detentIndex })
+        local isActive = _isActivePosition({ positions = c.positions, detentIndex = detents[c.id] or c.detentIndex, spritePaths = c.spritePaths })
         if componentTypes[c.id] == "gate" then
             gateStates[c.id] = isActive and "closed" or "open"
         elseif componentTypes[c.id] == "source" then
@@ -4174,7 +4219,7 @@ local function _pastGateAndSourceStates(canvas, graph, signature)
             if control then
                 local detentIndex = detentById[id]
                 local isActive = detentIndex ~= nil
-                    and _isActivePosition({ positions = control.positions, detentIndex = detentIndex })
+                    and _isActivePosition({ positions = control.positions, detentIndex = detentIndex, spritePaths = control.spritePaths })
                 if node.role == "gate" then
                     gateStates[id] = isActive and "closed" or "open"
                 else
@@ -5108,7 +5153,7 @@ local function _computeAiPanelStats()
             -- — checking it against its source's color would be a false
             -- positive, not a real contradiction.
             local isOpenGate = componentTypes[c.id] == "gate"
-                and not _isActivePosition({ positions = c.positions, detentIndex = detentById[c.id] or c.detentIndex })
+                and not _isActivePosition({ positions = c.positions, detentIndex = detentById[c.id] or c.detentIndex, spritePaths = c.spritePaths })
             local isOffSource = componentTypes[c.id] == "source" and not sourceStatesForSig[c.id]
             if nodeStatesForSig[c.id] == ModelSolver.POWERED and not isOpenGate and not isOffSource then
                 local expected, sourceId = expectedColorAndSource(c.id)

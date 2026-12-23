@@ -3030,6 +3030,26 @@ function gdsGui_schematic_setElementSprite(canvasName, elementId, spritePath)
     if el then el.spritePath = spritePath end
 end
 
+-- Pairs a control's body sprite with a "fluid" sprite drawn UNDER it while
+-- that body sprite is showing — e.g. a valve's open-position art with the
+-- stream that passes through its open gate. The fluid is tinted with the
+-- color (or striped color sequence) of a pipe wired to the control, so it
+-- reads as that same pipe's fluid running through the valve. Keyed by body
+-- sprite path rather than stored on each control, so saved schematics need
+-- no new field: any control showing bodySpritePath gets the fluid. Kept on
+-- _pipes (not its own local) — this file sits at Lua's 200-local ceiling.
+-- Every body sprite named here (the flowing one and any extra no-flow
+-- ones, e.g. the valve's closed art) is drawn in the pipe-wall gray rather
+-- than the control's resolved color: the valve is part of the pipe, and
+-- only the fluid inside it carries the flow color.
+_pipes.controlFluidSprites = {}
+_pipes.neutralControlSprites = {}
+function gdsGui_schematic_setControlFluidSprite(bodySpritePath, fluidSpritePath, ...)
+    _pipes.controlFluidSprites[bodySpritePath] = fluidSpritePath
+    _pipes.neutralControlSprites[bodySpritePath] = true
+    for _, path in ipairs({ ... }) do _pipes.neutralControlSprites[path] = true end
+end
+
 --------------------------------------------------------------------------------
 -- PUBLIC API — PLACEMENT ARMING (design-mode "add from catalog" flow)
 --------------------------------------------------------------------------------
@@ -10795,6 +10815,10 @@ local function _drawControl(canvas, c, signature)
     local spritePath = c.spritePaths and c.spritePaths[c.detentIndex + 1]
     local function drawBodyWithColor(rr, gg, bb, aa)
         rr, gg, bb = rr * darkenMul, gg * darkenMul, bb * darkenMul
+        if spritePath and _pipes.neutralControlSprites[spritePath] then
+            local gray = globApp.themeIsDark == false and _pipes.WALL_GRAY_LIGHT or _pipes.WALL_GRAY_DARK
+            rr, gg, bb = gray, gray, gray
+        end
         if spritePath then
             _drawElementSprite(spritePath, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, c.rotation)
         else
@@ -10809,6 +10833,45 @@ local function _drawControl(canvas, c, signature)
             love.graphics.setLineWidth(3)
             love.graphics.line(cx, cy, cx + math.sin(angle) * rad, cy - math.cos(angle) * rad)
             love.graphics.setLineWidth(1)
+        end
+    end
+
+    -- A body sprite with a paired fluid sprite (see
+    -- gdsGui_schematic_setControlFluidSprite) draws that fluid first, under
+    -- the body, in the same color(s) as the connected pipe's own fluid: a
+    -- wired pipe that reads as carrying something wins over a gray one, and a
+    -- multi-source pipe's color sequence stripes the fluid the same way it
+    -- stripes the pipe. Nothing wired: the control's own resolved color.
+    local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
+    if fluidPath then
+        local function drawFluid(fr, fg, fb, fa)
+            _drawElementSprite(fluidPath, cx - rad, cy - rad, rad * 2, rad * 2, fr, fg, fb, fa, c.rotation)
+        end
+        local pickWire, pickSeq, pr, pg, pb, pa
+        for _, w in ipairs(canvas.wires) do
+            if w.fromElementId == c.id or w.toElementId == c.id then
+                local seq = gdsGui_schematic_resolveColorSequence(canvas.name, "wire", w.id, signature)
+                local wr, wg, wb, wa
+                if seq then
+                    wr, wg, wb, wa = seq[1][1], seq[1][2], seq[1][3], seq[1][4] or 1
+                else
+                    wr, wg, wb, wa = gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", w.id, signature)
+                    wr, wg, wb, wa = _colorBlend.resolve(w, wr, wg, wb, wa)
+                end
+                if not pickWire or (_pipes.looksPowered(wr, wg, wb) and not _pipes.looksPowered(pr, pg, pb)) then
+                    pickWire, pickSeq, pr, pg, pb, pa = w, seq, wr, wg, wb, wa
+                end
+            end
+        end
+        if pickSeq then
+            local colors = {}
+            for i, sc in ipairs(pickSeq) do colors[i] = { _themedPaletteColor(sc[1], sc[2], sc[3], sc[4] or 1) } end
+            _drawColorSequenceStriped(cx - rad, cy - rad, rad * 2, rad * 2, colors, drawFluid)
+        elseif pickWire then
+            drawFluid(pr, pg, pb, pa)
+        else
+            local fr, fg, fb, fa = gdsGui_schematic_resolveDisplayColor(canvas.name, "control", c.id, signature)
+            drawFluid(fr, fg, fb, fa)
         end
     end
 
