@@ -3058,6 +3058,71 @@ function gdsGui_schematic_setElementTrueColorSprite(bodySpritePath, colorSpriteP
     _pipes.trueColorSprites[bodySpritePath] = colorSpritePath
 end
 
+-- Gives an element's body sprite a digital screen: a number in seven-segment
+-- digits over the glass its art has at x, y, w, h (fractions of the element's
+-- box, from its top left). The number is whatever canvas.elementScreenText
+-- (by-name like canvas.elementStatusText: canvasName, elementId -> text, isLit)
+-- returns, in the element's own color while lit and dim gray otherwise.
+_pipes.screens = {}
+function gdsGui_schematic_setElementScreen(bodySpritePath, x, y, w, h)
+    _pipes.screens[bodySpritePath] = { x = x, y = y, w = w, h = h }
+end
+
+-- Which of the seven segments each character lights: a top, then clockwise
+-- b c d e f, g middle.
+_pipes.SEGMENTS = {
+    ["0"] = "abcdef", ["1"] = "bc", ["2"] = "abged", ["3"] = "abgcd", ["4"] = "fgbc", ["5"] = "afgcd",
+    ["6"] = "afgedc", ["7"] = "abc", ["8"] = "abcdefg", ["9"] = "abcdfg", ["-"] = "g",
+}
+
+-- text, right-aligned in the glass at gx, gy, gw, gh. Four digits fill it;
+-- anything longer shrinks to fit. A "." takes a narrow cell of its own, and a
+-- character with no segments leaves a blank one.
+function _pipes.drawSegmentText(text, gx, gy, gw, gh)
+    local GAP, DOT = 0.31, 0.27 -- of a digit's width
+    local cells = 0
+    for ch in text:gmatch(".") do cells = cells + (ch == "." and DOT or 1) + GAP end
+    local w = gw * 0.88 / math.max(cells - GAP, 4 + 3 * GAP)
+    local h = math.min(gh * 0.62, w * 1.76)
+    local t = w * 0.27
+    local x, y = gx + gw * 0.94, gy + (gh - h) / 2
+    local mid = y + h / 2
+    local function bar(x1, y1, x2, y2) love.graphics.rectangle("fill", x1, y1, x2 - x1, y2 - y1, t * 0.35) end
+    for i = #text, 1, -1 do
+        local ch = text:sub(i, i)
+        local cw = (ch == "." and DOT or 1) * w
+        x = x - cw
+        if ch == "." then bar(x, y + h - t, x + t, y + h) end
+        for seg in (_pipes.SEGMENTS[ch] or ""):gmatch(".") do
+            if seg == "a" then bar(x + t * 0.6, y, x + w - t * 0.6, y + t)
+            elseif seg == "b" then bar(x + w - t, y + t * 0.6, x + w, mid - t * 0.2)
+            elseif seg == "c" then bar(x + w - t, mid + t * 0.2, x + w, y + h - t * 0.6)
+            elseif seg == "d" then bar(x + t * 0.6, y + h - t, x + w - t * 0.6, y + h)
+            elseif seg == "e" then bar(x, mid + t * 0.2, x + t, y + h - t * 0.6)
+            elseif seg == "f" then bar(x, y + t * 0.6, x + t, mid - t * 0.2)
+            else bar(x + t * 0.6, mid - t / 2, x + w - t * 0.6, mid + t / 2) end
+        end
+        x = x - GAP * w
+    end
+end
+
+function _pipes.drawScreen(canvas, e, ex, ey, ew, eh, r, g, b)
+    local glass = e.spritePath and _pipes.screens[e.spritePath]
+    local fn = glass and canvas.elementScreenText and _G[canvas.elementScreenText]
+    if not fn then return end
+    local text, isLit = fn(canvas.name, e.id)
+    if not text then return end
+    -- Fixed colors, like the dark glass itself, whatever the theme.
+    if isLit then love.graphics.setColor(r + (1 - r) * 0.25, g + (1 - g) * 0.25, b + (1 - b) * 0.25, 1)
+    else love.graphics.setColor(0.42, 0.47, 0.46, 1) end
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    _pipes.drawSegmentText(text, (glass.x - 0.5) * ew, (glass.y - 0.5) * eh, glass.w * ew, glass.h * eh)
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 --------------------------------------------------------------------------------
 -- PUBLIC API — PLACEMENT ARMING (design-mode "add from catalog" flow)
 --------------------------------------------------------------------------------
@@ -7285,11 +7350,13 @@ local function _drawElement(canvas, e, signature)
     if sequence then
         _glow.haloStriped(canvas, ex, ey, ew, eh, sequence, drawShapeWithColor)
         _drawColorSequenceStriped(ex, ey, ew, eh, sequence, drawShapeWithColor)
+        _pipes.drawScreen(canvas, e, ex, ey, ew, eh, sequence[1][1], sequence[1][2], sequence[1][3])
     else
         local r, g, b, a = gdsGui_schematic_resolveDisplayColor(canvas.name, "element", e.id, signature)
         r, g, b, a = _colorBlend.resolve(e, r, g, b, a)
         if _glow.applies(canvas, r, g, b) then _glow.halo(canvas.zoom, r, g, b, drawShapeWithColor) end
         drawShapeWithColor(r, g, b, a)
+        _pipes.drawScreen(canvas, e, ex, ey, ew, eh, r, g, b)
     end
 
     -- From here on, ex,ey,ew,eh give way to the element's own TRUE

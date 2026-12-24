@@ -745,6 +745,30 @@ for label, body in pairs(_oxygenMask.BODY) do
     _airOutlet.flowBodies[body] = true
 end
 gdsGui_schematic_setElementTrueColorSprite(_oxygenMask.BODY["THERAPEUTIC MASK"], _oxygenMask.CROSS)
+
+-- PRESSURE GAUGE: a small display board. Its screen shows the pressure reaching
+-- it (see schematicElementScreenText) and the light under it follows the flow
+-- rules above. The square art is drawn for a 4 x 3 board, and GLASS is where
+-- its screen sits, as fractions of that board.
+_pressureGauge = {
+    BODY = "Sprites/element_pressureGauge.png",
+    FLOW = "Sprites/element_pressureGaugeFlow.png",
+    SCREEN = "Sprites/element_pressureGaugeScreen.png",
+    GLASS = { 120 / 1080, 190 / 810, 840 / 1080, 430 / 810 },
+}
+gdsGui_schematic_setControlFluidSprite(_pressureGauge.BODY, _pressureGauge.FLOW)
+gdsGui_schematic_setElementTrueColorSprite(_pressureGauge.BODY, _pressureGauge.SCREEN)
+gdsGui_schematic_setElementScreen(_pressureGauge.BODY, unpack(_pressureGauge.GLASS))
+_airOutlet.flowBodies[_pressureGauge.BODY] = true
+
+-- What a gauge's screen says for a sensed value like "1850PSI", and whether
+-- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
+function _pressureGauge.reading(sensed)
+    local value = tonumber((tostring(sensed or ""):match("^%-?[%d%.]+")))
+    if not value or value == 0 then return "0", false end
+    local isWhole = math.abs(value) >= 100 or value == math.floor(value)
+    return string.format(isWhole and "%.0f" or "%.1f", value), true
+end
 -- attribution: {nodeId -> set of the sources reaching it}, see model/solver.lua.
 function _airOutlet.updateFlow(canvas, attribution)
     for _, e in ipairs(canvas.elements) do
@@ -898,23 +922,12 @@ local SCHEMATIC_CATALOG = {
         { label = "SHUTOFF VALVE", abbrev = "OSOV", kind = "control",
           presets = { {"CLOSED", "OPEN"} },
           spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
-        -- A branch-mounted supply-pressure readout, not a through-flow point
-        -- -- modeled as a dead-end "sink" tap off the line, same role
-        -- vocabulary RELIEF VALVE above and HYDRAULIC's own ACTUATOR give a
-        -- non-flow-continuing element. defaultProperties = {"PSI READING"}
-        -- reuses ACTUATOR's own free-text-property pattern -- asked right on
-        -- the placement grid, same as its own "PSI REQUIREMENT" row (see
-        -- schematicSourceElementPlaced's own comment: "any plain element's
-        -- defaultProperties are collected up front by the unified placement
-        -- grid itself") -- so the pilot states the indicated reading there
-        -- and can retype it later from PROPERTIES same as any other
-        -- property. NOT a live sensed value (unlike ELECTRICAL's BUS own
-        -- VOLTAGE/CURRENT, schematicElementSensedValues): model/fluid.lua
-        -- carries no pressure value to actually sense yet, same deliberate
-        -- scope limit every other PRESSURE-flavored entry above already
-        -- explains.
-        { label = "PRESSURE GAUGE", abbrev = "OGAU", kind = "element", shapeType = "circle",
-          defaultProperties = {"PSI READING"}, gridW = 2, gridH = 2, componentType = "sink" },
+        -- A digital readout of the pressure reaching it (see _pressureGauge),
+        -- on a branch of its own or in line: a "sink" carries pressure on to
+        -- whatever else is wired to it, and is never a leaking open end. No
+        -- terminals, so a duct can meet its board on any side.
+        { label = "PRESSURE GAUGE", abbrev = "OGAU", kind = "element", shapeType = "rect",
+          spritePath = _pressureGauge.BODY, gridW = 4, gridH = 3, componentType = "sink" },
         -- The consuming ends, one per kind of mask. Each is a "sink" asking
         -- nothing extra on the placement grid; NAME starts as the usual
         -- ABBREV_N. These replaced a single generic OXYGEN OUTLET: one saved
@@ -1398,15 +1411,9 @@ local SCHEMATIC_CATALOG = {
         -- explain -- this is just the element.
         { label = "THERMAL DISCHARGE INDICATOR", abbrev = "FPTD", kind = "element", shapeType = "circle",
           gridW = 2, gridH = 2, componentType = "sink" },
-        -- A branch-mounted bottle-charge readout, not a through-flow point --
-        -- same role vocabulary/defaultProperties pattern OXYGEN's own
-        -- PRESSURE GAUGE gives (see that entry's own comment): modeled as a
-        -- dead-end "sink" tap, defaultProperties = {"PSI READING"} asked
-        -- right on the placement grid -- NOT a live sensed value, same
-        -- deliberate scope limit every other PRESSURE-flavored entry in this
-        -- file already explains.
-        { label = "PRESSURE GAUGE", abbrev = "FPGA", kind = "element", shapeType = "circle",
-          defaultProperties = {"PSI READING"}, gridW = 2, gridH = 2, componentType = "sink" },
+        -- The bottle's charge, same live readout as OXYGEN's own PRESSURE GAUGE.
+        { label = "PRESSURE GAUGE", abbrev = "FPGA", kind = "element", shapeType = "rect",
+          spritePath = _pressureGauge.BODY, gridW = 4, gridH = 3, componentType = "sink" },
         -- Deliberately untagged: a heat/smoke sensing loop, not a flow node
         -- -- nothing current/fluid/air passes THROUGH a detector the way it
         -- does through a bottle, manifold, or nozzle, same reasoning
@@ -1848,12 +1855,13 @@ end
 -- by catalog label. from: the system whose catalog has the source, for the two
 -- fed by engine bleed air rather than a source of their own. ELECTRICAL's sink
 -- is a BUS carrying a load, since its loads only exist on a bus. OXYGEN has a
--- manifold after its gate instead, feeding one sink per branch. positions:
+-- gauge in line before its gate, and after it a manifold feeding one sink per
+-- branch instead. positions:
 -- only where the catalog's own order doesn't match the switch art's
 -- open-then-closed order. A global, like the functions below: this file is at
 -- Lua's 200-local ceiling.
 _DEMO_CIRCUITS = {
-    ["OXYGEN"]                  = { source = "OXYGEN TANK", gate = "SHUTOFF VALVE", supply = 1850, manifold = "MANIFOLD",
+    ["OXYGEN"]                  = { source = "OXYGEN TANK", gauge = "PRESSURE GAUGE", gate = "SHUTOFF VALVE", supply = 1850, manifold = "MANIFOLD",
                                     branches = { "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" } },
     ["ELECTRICAL"]              = { source = "BATTERY", gate = "SWITCH", sink = "BUS", supply = 28,
                                     loads = { { name = "LIGHT", amps = 5 } } },
@@ -1873,7 +1881,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 7
+_DEMO_AIRCRAFT_REVISION = 8
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -1897,8 +1905,8 @@ end
 -- One pre-built, read-only system per SCHEMATIC_CATALOG type, shipped
 -- together inside the DEMO AIRCRAFT (see _buildDemoAircraft) so every paid
 -- system type has something to look at, in CONTROL mode, with no purchase at
--- all: a source, a gate that starts shut, and a sink (or a manifold and its
--- sinks), left to right (see _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
+-- all: a source, a gate that starts shut, and a sink (OXYGEN: a gauge before the
+-- gate, a manifold and its sinks after), left to right (see _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
 -- No snapshots -- the solver colors it as the gate is worked. Not local: see
 -- _paidSystemTypes' own comment on main.lua's 200-local ceiling.
 function _buildDemoCatalogSystem(catalogEntry)
@@ -1941,6 +1949,7 @@ function _buildDemoCatalogSystem(catalogEntry)
     local source = _demoCatalogItem(circuit.from or systemType, circuit.source)
     local gate   = _demoCatalogItem(systemType, circuit.gate)
     local sink   = circuit.sink and _demoCatalogItem(systemType, circuit.sink)
+    local gauge  = circuit.gauge and _demoCatalogItem(systemType, circuit.gauge)
     local manifold = circuit.manifold and _demoCatalogItem(systemType, circuit.manifold)
     local branches = {}
     for i, label in ipairs(circuit.branches or {}) do branches[i] = _demoCatalogItem(systemType, label) end
@@ -1977,7 +1986,8 @@ function _buildDemoCatalogSystem(catalogEntry)
     local branchW = 0
     for _, item in ipairs(branches) do branchW = math.max(branchW, item.gridW) end
     local downstreamW = sink and sink.gridW or (mCols + GAP + branchW)
-    local centerX = (source.gridW - downstreamW) / 2 -- of the whole row, from the gate
+    local gaugeW = gauge and gauge.gridW + GAP or 0
+    local centerX = (source.gridW + gaugeW - downstreamW) / 2 -- of the whole row, from the gate
     local function toX(units) return 0.5 + (units + centerX) * 2 / canvasW end
     local function toY(units) return 0.5 + units * 2 / canvasH end
     -- portY: the height its port sits at, in units below the gate's center.
@@ -1995,25 +2005,32 @@ function _buildDemoCatalogSystem(catalogEntry)
     end
     -- supply: PSI, volts or pounds, by system. Never nil: a source with no value
     -- set colors nothing (see _colorForSource), so an unpressurized tank is 0.
-    local src = addElement(source, -(gateHalf + GAP + source.gridW / 2), circuit.supply or 0)
+    local src = addElement(source, -(gateHalf + GAP + gaugeW + source.gridW / 2), circuit.supply or 0)
     local medium = require("model.media.registry").get(systemType)
     src.poweredColor = copyList(medium and medium.style and medium.style.powered)
     local gateId = gate.label .. "_1"
-    local links = { { src.id, gateId, src.terminals and 1, 1 } }
+    local links = {}
+    if gauge then
+        local g = addElement(gauge, -(gateHalf + GAP + gauge.gridW / 2))
+        links[1] = { src.id, g.id, src.terminals and 1 }
+        links[2] = { g.id, gateId, nil, 1 }
+    else
+        links[1] = { src.id, gateId, src.terminals and 1, 1 }
+    end
     if sink then
         local out = addElement(sink, gateHalf + GAP + sink.gridW / 2)
         out.loads = copyList(circuit.loads)
-        links[2] = { gateId, out.id, 2, out.terminals and 1 }
+        table.insert(links, { gateId, out.id, 2, out.terminals and 1 })
     else
         local left = gateHalf + GAP
         local m = addElement({ label = manifold.label, abbrev = manifold.abbrev, componentType = manifold.componentType,
             shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2)
         m.shapePoints, m.pipeRoutes, m.manifoldPortCount = _shapePoly.pointsFromRows(mRows), mRoutes, #branches
-        links[2] = { gateId, m.id, 2, 1 }
+        table.insert(links, { gateId, m.id, 2, 1 })
         for i, item in ipairs(branches) do
             local out = addElement(item, left + mCols + GAP + item.gridW / 2, nil,
                 (i - (#branches + 1) / 2) * BRANCH_SPACING)
-            links[2 + i] = { m.id, out.id, 1 + i, out.terminals and 1 }
+            table.insert(links, { m.id, out.id, 1 + i, out.terminals and 1 })
         end
     end
     -- Full, and with no capacity set it stays full however long it's left running.
@@ -3085,6 +3102,20 @@ function _convertLegacySchematicSystem(sys, report)
                 e.w, e.h = e.w * 2, e.h * 2
             end
             bump("updated oxygen mask(s) to mask artwork")
+        end
+        -- Pressure gauges saved while they were a 2 x 2 circle, told apart the
+        -- same way: now a 4 x 3 board about the same center. A PSI READING
+        -- typed on one stays among its properties.
+        if (sys.systemType == "OXYGEN" or sys.systemType == "FIRE PROTECTION") and e.shapeType == "circle"
+           and not e.spritePath and tostring(e.id):find("^PRESSURE GAUGE_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _pressureGauge.BODY
+            if e.x and e.y and e.w and e.h then
+                e.x = math.max(0, math.min(1 - e.w * 2, e.x - e.w / 2))
+                e.y = math.max(0, math.min(1 - e.h * 1.5, e.y - e.h / 4))
+                e.w, e.h = e.w * 2, e.h * 1.5
+            end
+            bump("updated pressure gauge(s) to the digital gauge")
         end
         -- A MANIFOLD/FUEL MANIFOLD not yet on the current generated design
         -- (no sprite, and MANIFOLD is the only componentType "path" rect
@@ -9229,6 +9260,7 @@ function love.load()
     -- shows no second row at all.
     _findSchematicCanvas().elementStatusText = "schematicElementStatusText"
     _findSchematicCanvas().elementCenterText = "schematicElementCenterText"
+    _findSchematicCanvas().elementScreenText = "schematicElementScreenText"
     -- Starts empty: the canvas is only ever populated by an explicit NEW
     -- SYSTEM or OPEN action from the aircraft flow (see _openSystemIntoCanvas above).
     _schematicCanvasNormalLayout = { x = schCanvasXFrac, y = schCanvasYFrac, anchorPoint = "LT", wFrac = schCanvasWFrac, hFrac = schCanvasHFrac }
@@ -12083,6 +12115,12 @@ function schematicElementCenterText(canvasName, elementId)
         _currentMedium().magnitudeUnit or "PSI")
 end
 
+-- canvas.elementScreenText hook (schematic_gdsGuiLib.lua's _drawElement): a
+-- PRESSURE GAUGE's digits, from the same reading its PROPERTIES menu shows.
+function schematicElementScreenText(canvasName, elementId)
+    return _pressureGauge.reading(schematicElementSensedVoltage(canvasName, elementId))
+end
+
 -- canvas.elementStatusText hook (schematic_gdsGuiLib.lua's _drawElement):
 -- the on-canvas row-2 status text under an element's own label, same
 -- sensed-voltage reading schematicElementSensedValues shows in the
@@ -12096,6 +12134,7 @@ function schematicElementStatusText(canvasName, elementId)
     if entity and entity.spritePath == _BUS_SPRITE_PATH then
         return (voltage and (voltage .. "  ") or "") .. _busLoadText(entity)
     end
+    if entity and entity.spritePath == _pressureGauge.BODY then return nil end -- it's on the screen
     return voltage
 end
 
@@ -14645,22 +14684,24 @@ end
 
 -- Every demo system is one source, one gate and one sink wired in a row
 -- (OXYGEN: a manifold feeding one of each mask), dead until the gate is worked,
--- live to every sink after; and needs no repair.
+-- live to every sink after; and needs no repair. OXYGEN's gauge, before the
+-- gate, reads pressure either way.
 function demoAircraftCircuitsTest()
     local aircraft = _buildDemoAircraft()
     if #aircraft.systems ~= #SCHEMATIC_CATALOG then return -1 end
     if #_verifyAndRepairSchematicStore({ aircraft = { aircraft } }).conversions ~= 0 then return -2 end
     for i, sys in ipairs(aircraft.systems) do
-        local branches = _DEMO_CIRCUITS[sys.systemType].branches
-        local numElements = branches and 2 + #branches or 2
+        local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
+        local numElements = branches and 3 + #branches or 2
         if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
         local source, gate = sys.elements[1], sys.controls[1]
         local types, sinks = { [gate.id] = gate.componentType }, {}
         for _, e in ipairs(sys.elements) do
             types[e.id] = e.componentType
-            if e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
+            if e.spritePath == _pressureGauge.BODY then gauge = e
+            elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
-        if not source.voltage or not source.poweredColor then return -150 - i end
+        if not source.voltage or not source.poweredColor or (branches and not gauge) then return -150 - i end
         if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches or 1) then return -200 - i end
         local positions = {}
         positions[gate.id] = { x = gate.x, y = gate.y }
@@ -14670,6 +14711,7 @@ function demoAircraftCircuitsTest()
             gate.detentIndex = detent
             local states = ModelSolver.solve(graph, { [source.id] = true },
                 { [gate.id] = _isActivePosition(gate) and "closed" or "open" })
+            if gauge and states[gauge.id] ~= ModelSolver.POWERED then return -250 - i end
             for _, sink in ipairs(sinks) do
                 if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
             end
@@ -14717,7 +14759,7 @@ function schematicOxygenMaskTest()
     end
     for i, label in ipairs({ "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" }) do
         local id, body = label .. "_1", _oxygenMask.BODY[label]
-        local mask, other = circle(id), circle("PRESSURE GAUGE_1")
+        local mask, other = circle(id), circle("RELIEF VALVE_1")
         local sys = { systemType = "OXYGEN", wires = {}, controls = {}, elements = { mask, other } }
         for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
         if mask.spritePath ~= body or mask.shapeType ~= "rect" then return -10 * i - 1 end
@@ -14732,6 +14774,32 @@ function schematicOxygenMaskTest()
         for _, path in ipairs({ body, _oxygenMask.FLOW[label], _oxygenMask.CROSS }) do
             if not love.filesystem.getInfo(path) then return -10 * i - 8 end
         end
+    end
+    return 1
+end
+
+-- A pressure gauge saved as a circle becomes the 4 x 3 board once, keeping a
+-- PSI READING typed on it, and its screen shows the sensed pressure's number.
+function schematicPressureGaugeTest()
+    for i, systemType in ipairs({ "OXYGEN", "FIRE PROTECTION" }) do
+        local item = _demoCatalogItem(systemType, "PRESSURE GAUGE")
+        if not item or item.spritePath ~= _pressureGauge.BODY or item.defaultProperties then return -10 * i - 1 end
+        local e = { id = "PRESSURE GAUGE_1", shapeType = "circle", componentType = "sink",
+            x = 0.2, y = 0.4, w = 0.04, h = 0.02, properties = { { key = "PSI READING", value = "900" } } }
+        local sys = { systemType = systemType, wires = {}, controls = {}, elements = { e } }
+        for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+        if e.spritePath ~= _pressureGauge.BODY or e.shapeType ~= "rect" or e.terminals then return -10 * i - 2 end
+        if math.abs(e.w - 0.08) > 1e-9 or math.abs(e.h - 0.03) > 1e-9 then return -10 * i - 3 end
+        if math.abs(e.x - 0.18) > 1e-9 or math.abs(e.y - 0.395) > 1e-9 then return -10 * i - 4 end
+        if #e.properties ~= 1 then return -10 * i - 5 end
+    end
+    for i, case in ipairs({ { "1850PSI", "1850", true }, { "14.7PSI", "14.7", true }, { "45PSI", "45", true },
+                            { "1850.6PSI", "1851", true }, { "0PSI", "0", false }, { nil, "0", false } }) do
+        local text, isLit = _pressureGauge.reading(case[1])
+        if text ~= case[2] or isLit ~= case[3] then return -100 - i end
+    end
+    for _, path in ipairs({ _pressureGauge.BODY, _pressureGauge.FLOW, _pressureGauge.SCREEN }) do
+        if not love.filesystem.getInfo(path) then return -200 end
     end
     return 1
 end
@@ -16558,6 +16626,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicOxygenMask_artAndFlow",
         ["funcName"]={"schematicOxygenMaskTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicPressureGauge_artAndReading",
+        ["funcName"]={"schematicPressureGaugeTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
