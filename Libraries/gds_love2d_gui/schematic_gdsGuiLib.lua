@@ -7224,8 +7224,11 @@ end
 -- pipe's color sequence stripes the fluid the same way it stripes the pipe.
 -- Nothing wired: the entity's own resolved color. kind: "control"/"element".
 -- entity.fluidHidden (optional, set by the app): nothing's in there right now.
+-- entity.fluidSpritePath (optional, likewise): draw this fluid sprite instead of
+-- the paired one, e.g. one filled only as far as a closed seat.
 function _pipes.drawFluidUnder(canvas, kind, entity, spritePath, x, y, w, h, signature)
     local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
+    fluidPath = fluidPath and entity.fluidSpritePath or fluidPath
     if not fluidPath or entity.fluidHidden then return end
     local function drawFluid(fr, fg, fb, fa)
         _drawElementSprite(fluidPath, x, y, w, h, fr, fg, fb, fa, entity.rotation)
@@ -7270,7 +7273,7 @@ local function _drawElement(canvas, e, signature)
             -- Pipe-wall gray whatever the flow; only the fluid inside glows.
             local path = e.spritePath
             if isHalo then
-                path = not e.fluidHidden and _pipes.controlFluidSprites[path] or nil
+                path = not e.fluidHidden and (e.fluidSpritePath or _pipes.controlFluidSprites[path]) or nil
             else
                 local gray = _pipes.wallGray()
                 r, g, b = gray, gray, gray

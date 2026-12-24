@@ -241,6 +241,54 @@ local function solveSourceAttribution(graph, sourceStates, gateStates)
     return attribution
 end
 
+-- The most pressure each active source can still show at every node it reaches:
+-- {nodeId -> {sourceId -> limit}}, math.huge where nothing limits it, so what's
+-- there is the lower of that and the source's own. limits: {nodeId -> number},
+-- each pressure regulator's set outlet pressure; its own entry is its outlet's.
+-- Walks the graph by solve()'s own rules, and where several paths reach a node
+-- the least limited one wins.
+local function solveSourceLimits(graph, sourceStates, gateStates, limits)
+    sourceStates, gateStates = sourceStates or {}, gateStates or {}
+    local adjacency = {}
+    local function link(a, b)
+        adjacency[a] = adjacency[a] or {}
+        table.insert(adjacency[a], b)
+    end
+    for _, e in ipairs(graph.edges) do
+        if not e.blocked then
+            link(e.fromId, e.toId)
+            if not e.directional then link(e.toId, e.fromId) end
+        end
+    end
+    local result = {}
+    for sourceId, isOn in pairs(sourceStates) do
+        if isOn and graph.nodes[sourceId] then
+            local best, queue, head = { [sourceId] = math.huge }, { sourceId }, 1
+            while head <= #queue do
+                local id = queue[head]; head = head + 1
+                local node = graph.nodes[id]
+                local blocksOnward = (node.role == "gate" and gateStates[id] ~= "closed")
+                    or (node.role == "gatePole" and gateStates[node.gateOf] ~= "closed")
+                    or (node.role == "source" and not sourceStates[id])
+                if not blocksOnward then
+                    for _, nextId in ipairs(adjacency[id] or {}) do
+                        local limit = math.min(best[id], limits[nextId] or math.huge)
+                        if not best[nextId] or limit > best[nextId] then
+                            best[nextId] = limit
+                            table.insert(queue, nextId)
+                        end
+                    end
+                end
+            end
+            for id, limit in pairs(best) do
+                result[id] = result[id] or {}
+                result[id][sourceId] = limit
+            end
+        end
+    end
+    return result
+end
+
 -- True if nodeId pushes power INTO the wire behind edge (one of its own
 -- edges). Being reached isn't enough: solve() marks an open gate, an open
 -- gate pole and an off source powered when power arrives at them, but none
@@ -284,6 +332,6 @@ end
 
 return {
     solve = solve, solveWithRules = solveWithRules, solveSourceAttribution = solveSourceAttribution,
-    wireFeed = wireFeed,
+    solveSourceLimits = solveSourceLimits, wireFeed = wireFeed,
     POWERED = POWERED,
 }
