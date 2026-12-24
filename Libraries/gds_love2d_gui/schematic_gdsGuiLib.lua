@@ -3050,6 +3050,14 @@ function gdsGui_schematic_setControlFluidSprite(bodySpritePath, fluidSpritePath,
     for _, path in ipairs({ ... }) do _pipes.neutralControlSprites[path] = true end
 end
 
+-- Pairs an element's body sprite (one given to setControlFluidSprite above)
+-- with a sprite drawn OVER it in its own colors, untinted — for a marking that
+-- must keep them whatever the flow or theme, e.g. a medical cross.
+_pipes.trueColorSprites = {}
+function gdsGui_schematic_setElementTrueColorSprite(bodySpritePath, colorSpritePath)
+    _pipes.trueColorSprites[bodySpritePath] = colorSpritePath
+end
+
 --------------------------------------------------------------------------------
 -- PUBLIC API — PLACEMENT ARMING (design-mode "add from catalog" flow)
 --------------------------------------------------------------------------------
@@ -7203,6 +7211,8 @@ local function _drawElement(canvas, e, signature)
                 r, g, b = gray, gray, gray
             end
             if path then _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, e.rotation) end
+            local colorPath = not isHalo and _pipes.trueColorSprites[e.spritePath]
+            if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)
         elseif e.spritePath then
             _drawElementSprite(e.spritePath, ex, ey, ew, eh, r, g, b, a, e.rotation)

@@ -716,10 +716,39 @@ _airOutlet = {
 }
 gdsGui_schematic_setControlFluidSprite(_airOutlet.BODY, _airOutlet.FLOW)
 gdsGui_schematic_setControlFluidSprite(_airOutlet.BLEED_BODY, _airOutlet.BLEED_FLOW)
+
+-- The oxygen masks, by catalog label. CREW MASK: a quick-donning mask seen
+-- from the front. PASSENGER MASK: a drop-down cup seen from the side, its
+-- reservoir bag below. THERAPEUTIC MASK: a medical mask seen from the front,
+-- its cross a separate sprite that keeps its own colors. Each one's hose meets the duct low on the left edge, on
+-- a grid line at their 4 x 4 size, and what the oxygen fills (hose, harness,
+-- bag, flow indicator) follows the same rules as the outlets above.
+_oxygenMask = {
+    BODY = {
+        ["CREW MASK"]      = "Sprites/element_crewMask.png",
+        ["PASSENGER MASK"] = "Sprites/element_passengerMask.png",
+        ["THERAPEUTIC MASK"] = "Sprites/element_therapeuticMask.png",
+    },
+    FLOW = {
+        ["CREW MASK"]      = "Sprites/element_crewMaskFlow.png",
+        ["PASSENGER MASK"] = "Sprites/element_passengerMaskFlow.png",
+        ["THERAPEUTIC MASK"] = "Sprites/element_therapeuticMaskFlow.png",
+    },
+    CROSS = "Sprites/element_therapeuticMaskCross.png",
+    TERMINALS = { { x = -0.5, y = 0.25, exitX = -1, exitY = 0 } },
+}
+
+-- Body sprites whose flow layer shows only while a source reaches them.
+_airOutlet.flowBodies = { [_airOutlet.BODY] = true, [_airOutlet.BLEED_BODY] = true }
+for label, body in pairs(_oxygenMask.BODY) do
+    gdsGui_schematic_setControlFluidSprite(body, _oxygenMask.FLOW[label])
+    _airOutlet.flowBodies[body] = true
+end
+gdsGui_schematic_setElementTrueColorSprite(_oxygenMask.BODY["THERAPEUTIC MASK"], _oxygenMask.CROSS)
 -- attribution: {nodeId -> set of the sources reaching it}, see model/solver.lua.
 function _airOutlet.updateFlow(canvas, attribution)
     for _, e in ipairs(canvas.elements) do
-        if e.spritePath == _airOutlet.BODY or e.spritePath == _airOutlet.BLEED_BODY then
+        if _airOutlet.flowBodies[e.spritePath or ""] then
             e.fluidHidden = not (attribution[e.id] and next(attribution[e.id]))
         end
     end
@@ -833,7 +862,7 @@ local SCHEMATIC_CATALOG = {
         -- carries whatever reaches it", per model/graph.lua's own node-role
         -- comment), not "gate": it isn't pilot-operated, so there's nothing
         -- to switch. No terminals/sprite of its own -- same generic
-        -- anywhere-on-the-body connection RELIEF VALVE/OXYGEN OUTLET below
+        -- anywhere-on-the-body connection RELIEF VALVE below
         -- already use, until real art exists. NOT wired into any pressure
         -- model -- model/fluid.lua only ever tracks a flat yes/no flow state
         -- for a gas/fluid system, never a PSI value, same deliberate scope
@@ -886,20 +915,20 @@ local SCHEMATIC_CATALOG = {
         -- explains.
         { label = "PRESSURE GAUGE", abbrev = "OGAU", kind = "element", shapeType = "circle",
           defaultProperties = {"PSI READING"}, gridW = 2, gridH = 2, componentType = "sink" },
-        -- The consuming end -- a crew or passenger mask, a walk-around
-        -- bottle outlet, whatever it actually is. One generic entry rather
-        -- than a separate catalog row per mask location, same reasoning
-        -- HYDRAULIC's own ACTUATOR entry gives: NAME is free text
-        -- regardless, so the pilot names this one CREW/PAX/CKPT/etc. right
-        -- there. suggestedName = "USER#_OUT" is the same fill-in-the-blank
-        -- template ACTUATOR's own "USER#_ACT" is (see
-        -- gdsGui_schematic_armElementPlacement's own comment) -- overwrite
-        -- "USER#" with whatever this one actually is, leaving "_OUT" in
-        -- place. No defaultProperties -- unlike PRESSURE GAUGE above, this
-        -- one asks nothing extra on the placement grid at all, matching
-        -- OXYGEN's own original "simplest system" sink.
-        { label = "OXYGEN OUTLET", abbrev = "OOUT", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+        -- The consuming ends, one per kind of mask. Each is a "sink" asking
+        -- nothing extra on the placement grid; NAME starts as the usual
+        -- ABBREV_N. These replaced a single generic OXYGEN OUTLET: one saved
+        -- from it stays a plain circle, since nothing records which kind of
+        -- mask it stood for.
+        { label = "CREW MASK", abbrev = "CMSK", kind = "element", shapeType = "rect",
+          spritePath = _oxygenMask.BODY["CREW MASK"], terminals = _oxygenMask.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
+        { label = "PASSENGER MASK", abbrev = "PMSK", kind = "element", shapeType = "rect",
+          spritePath = _oxygenMask.BODY["PASSENGER MASK"], terminals = _oxygenMask.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
+        { label = "THERAPEUTIC MASK", abbrev = "TMSK", kind = "element", shapeType = "rect",
+          spritePath = _oxygenMask.BODY["THERAPEUTIC MASK"], terminals = _oxygenMask.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
     }},
     { system = "ELECTRICAL", items = {
         -- componentType: this item's role in the inference model's graph
@@ -1236,17 +1265,16 @@ local SCHEMATIC_CATALOG = {
         -- TODO.md §4's catalog sweep: this system had no "sink"-tagged item
         -- at all (see _openFundamentalsMenu's own comment, which already
         -- flagged this as "deliberately blank for now, not a bug" rather
-        -- than an oversight) -- the one gap OXYGEN OUTLET/ACTUATOR's own
+        -- than an oversight) -- the one gap HYDRAULIC ACTUATOR's own
         -- "generic sink, user-named" treatment hadn't reached yet. Same
-        -- reasoning as both of those: the real consuming end here (an
+        -- reasoning as that one: the real consuming end here (an
         -- anti-ice valve, a pack/pressurization supply point, an APU
         -- starter duct, ...) varies per airframe and per system-canvas --
         -- this system models only the supply side, so whatever actually
         -- uses the air is this one generic, freely-renamed entry rather
         -- than a separate catalog row per use. suggestedName = "USER#_OUT"
-        -- is the identical fill-in-the-blank template OXYGEN OUTLET already
-        -- uses (same "_OUT" suffix, since both are a duct system's generic
-        -- consuming end) -- overwrite "USER#" with whatever this one
+        -- is the same fill-in-the-blank template as ACTUATOR's own
+        -- "USER#_ACT" -- overwrite "USER#" with whatever this one
         -- actually is, leaving "_OUT" in place.
         { label = "BLEED AIR OUTLET", abbrev = "BOUT", kind = "element", shapeType = "rect",
           spritePath = _airOutlet.BLEED_BODY, terminals = _airOutlet.BLEED_TERMINALS,
@@ -1354,11 +1382,10 @@ local SCHEMATIC_CATALOG = {
         -- reasoning HYDRAULIC's own ACTUATOR entry gives: NAME is free text
         -- regardless, so the pilot names this one ENG1/ENG2/APU/etc. right
         -- there. suggestedName = "USER#_NOZ" is the same fill-in-the-blank
-        -- template OXYGEN OUTLET's own "USER#_OUT" is (see
+        -- template BLEED AIR OUTLET's own "USER#_OUT" is (see
         -- gdsGui_schematic_armElementPlacement's own comment) -- overwrite
         -- "USER#" with whatever this one actually is, leaving "_NOZ" in
-        -- place. No defaultProperties, same reasoning OXYGEN OUTLET's own
-        -- comment gives.
+        -- place. No defaultProperties, same as BLEED AIR OUTLET.
         { label = "DISCHARGE NOZZLE", abbrev = "FPNZ", kind = "element", shapeType = "circle",
           gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_NOZ" },
         -- The bottle's own thermal-relief blowout disc -- vents on its own
@@ -1535,9 +1562,9 @@ local SCHEMATIC_CATALOG = {
         -- The consuming end — a wing leading edge, tail, or engine inlet's
         -- own anti-ice piccolo tube, whatever it actually is. One generic
         -- entry rather than a separate catalog row per location, same
-        -- reasoning OXYGEN OUTLET/BLEED AIR OUTLET's own comments give.
+        -- reasoning BLEED AIR OUTLET's own comment gives.
         -- suggestedName = "USER#_OUT" is the identical fill-in-the-blank
-        -- template those two already use.
+        -- template that one already uses.
         { label = "ANTI-ICE OUTLET", abbrev = "IROU", kind = "element", shapeType = "circle",
           gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
         -- Deliberately untagged, same reasoning this system's own header
@@ -1709,7 +1736,7 @@ local SCHEMATIC_CATALOG = {
           defaultProperties = {"ZONE TEMP"}, gridW = 4, gridH = 3 },
         -- The consuming end — a cabin zone's own distribution vent,
         -- whatever it actually is. One generic entry rather than a
-        -- separate catalog row per zone, same reasoning OXYGEN OUTLET/
+        -- separate catalog row per zone, same reasoning BLEED AIR OUTLET/
         -- ANTI-ICE OUTLET's own comments give. suggestedName = "USER#_OUT"
         -- is the identical fill-in-the-blank template those already use.
         { label = "AIR OUTLET", abbrev = "ACOU", kind = "element", shapeType = "rect",
@@ -1820,12 +1847,14 @@ end
 -- What each DEMO AIRCRAFT system is made of: one source, one gate, one sink,
 -- by catalog label. from: the system whose catalog has the source, for the two
 -- fed by engine bleed air rather than a source of their own. ELECTRICAL's sink
--- is a BUS carrying a load, since its loads only exist on a bus. positions:
+-- is a BUS carrying a load, since its loads only exist on a bus. OXYGEN has a
+-- manifold after its gate instead, feeding one sink per branch. positions:
 -- only where the catalog's own order doesn't match the switch art's
 -- open-then-closed order. A global, like the functions below: this file is at
 -- Lua's 200-local ceiling.
 _DEMO_CIRCUITS = {
-    ["OXYGEN"]                  = { source = "OXYGEN TANK", gate = "SHUTOFF VALVE", sink = "OXYGEN OUTLET", supply = 1850 },
+    ["OXYGEN"]                  = { source = "OXYGEN TANK", gate = "SHUTOFF VALVE", supply = 1850, manifold = "MANIFOLD",
+                                    branches = { "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" } },
     ["ELECTRICAL"]              = { source = "BATTERY", gate = "SWITCH", sink = "BUS", supply = 28,
                                     loads = { { name = "LIGHT", amps = 5 } } },
     ["HYDRAULIC"]               = { source = "ACCUMULATOR", gate = "SHUTOFF VALVE", sink = "ACTUATOR", supply = 3000 },
@@ -1844,7 +1873,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 4
+_DEMO_AIRCRAFT_REVISION = 7
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -1868,8 +1897,8 @@ end
 -- One pre-built, read-only system per SCHEMATIC_CATALOG type, shipped
 -- together inside the DEMO AIRCRAFT (see _buildDemoAircraft) so every paid
 -- system type has something to look at, in CONTROL mode, with no purchase at
--- all: a source, a gate that starts shut, and a sink, left to right (see
--- _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
+-- all: a source, a gate that starts shut, and a sink (or a manifold and its
+-- sinks), left to right (see _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
 -- No snapshots -- the solver colors it as the gate is worked. Not local: see
 -- _paidSystemTypes' own comment on main.lua's 200-local ceiling.
 function _buildDemoCatalogSystem(catalogEntry)
@@ -1911,7 +1940,13 @@ function _buildDemoCatalogSystem(catalogEntry)
 
     local source = _demoCatalogItem(circuit.from or systemType, circuit.source)
     local gate   = _demoCatalogItem(systemType, circuit.gate)
-    local sink   = _demoCatalogItem(systemType, circuit.sink)
+    local sink   = circuit.sink and _demoCatalogItem(systemType, circuit.sink)
+    local manifold = circuit.manifold and _demoCatalogItem(systemType, circuit.manifold)
+    local branches = {}
+    for i, label in ipairs(circuit.branches or {}) do branches[i] = _demoCatalogItem(systemType, label) end
+    -- Same shape and ports as placing one and asking for this many outflows.
+    local mRows, mTerminals, mCols, mGridH, mRoutes
+    if manifold then mRows, mTerminals, mCols, mGridH, mRoutes = _manifoldShapeAndTerminals(#branches) end
     local isPipe = _findCatalogEntryForType(systemType).pipeConnectors == "PIPE"
     local canvasW, canvasH = _demoCanvasSize()
     local function gray() return { 0.75, 0.75, 0.75, 1 } end
@@ -1938,11 +1973,16 @@ function _buildDemoCatalogSystem(catalogEntry)
         if port.exitY ~= 0 then return 3 - port.y * item.gridH end
         return -port.y * item.gridH
     end
-    local centerX = (source.gridW - sink.gridW) / 2 -- of the whole row, from the gate
+    local BRANCH_SPACING = 7 -- a 4-tall mask, its two-line label, and some air
+    local branchW = 0
+    for _, item in ipairs(branches) do branchW = math.max(branchW, item.gridW) end
+    local downstreamW = sink and sink.gridW or (mCols + GAP + branchW)
+    local centerX = (source.gridW - downstreamW) / 2 -- of the whole row, from the gate
     local function toX(units) return 0.5 + (units + centerX) * 2 / canvasW end
     local function toY(units) return 0.5 + units * 2 / canvasH end
-    local function addElement(item, centerUnits, voltage)
-        local y = offsetY(item)
+    -- portY: the height its port sits at, in units below the gate's center.
+    local function addElement(item, centerUnits, voltage, portY)
+        local y = offsetY(item) + (portY or 0)
         local e = {
             id = item.label .. "_1", label = item.abbrev .. "_1", shapeType = item.shapeType,
             spritePath = item.spritePath, componentType = item.componentType, terminals = copyList(item.terminals),
@@ -1958,12 +1998,27 @@ function _buildDemoCatalogSystem(catalogEntry)
     local src = addElement(source, -(gateHalf + GAP + source.gridW / 2), circuit.supply or 0)
     local medium = require("model.media.registry").get(systemType)
     src.poweredColor = copyList(medium and medium.style and medium.style.powered)
-    local out = addElement(sink, gateHalf + GAP + sink.gridW / 2)
-    out.loads = copyList(circuit.loads)
+    local gateId = gate.label .. "_1"
+    local links = { { src.id, gateId, src.terminals and 1, 1 } }
+    if sink then
+        local out = addElement(sink, gateHalf + GAP + sink.gridW / 2)
+        out.loads = copyList(circuit.loads)
+        links[2] = { gateId, out.id, 2, out.terminals and 1 }
+    else
+        local left = gateHalf + GAP
+        local m = addElement({ label = manifold.label, abbrev = manifold.abbrev, componentType = manifold.componentType,
+            shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2)
+        m.shapePoints, m.pipeRoutes, m.manifoldPortCount = _shapePoly.pointsFromRows(mRows), mRoutes, #branches
+        links[2] = { gateId, m.id, 2, 1 }
+        for i, item in ipairs(branches) do
+            local out = addElement(item, left + mCols + GAP + item.gridW / 2, nil,
+                (i - (#branches + 1) / 2) * BRANCH_SPACING)
+            links[2 + i] = { m.id, out.id, 1 + i, out.terminals and 1 }
+        end
+    end
     -- Full, and with no capacity set it stays full however long it's left running.
     if isPipe then src.fillPercent = 100 end
 
-    local gateId = gate.label .. "_1"
     sys.controls[1] = {
         id = gateId, label = gate.abbrev .. "_1", x = toX(0), y = toY(0),
         positions = copyList(circuit.positions or gate.presets[1]), numDetents = 2, detentIndex = 0,
@@ -1972,7 +2027,7 @@ function _buildDemoCatalogSystem(catalogEntry)
         rotation = 270, -- its two ports, top and bottom in the art, face left and right
         radiusScale = gate.gridSize / (0.045 * math.min(canvasW, canvasH)), -- see the library's _controlGridRadiusScale
     }
-    for i, ends in ipairs({ { src.id, gateId, src.terminals and 1, 1 }, { gateId, out.id, 2, out.terminals and 1 } }) do
+    for i, ends in ipairs(links) do
         sys.wires[i] = {
             id = ends[1] .. "_to_" .. ends[2], fromElementId = ends[1], toElementId = ends[2],
             fromTerminal = ends[3] or nil, toTerminal = ends[4] or nil, defaultColor = gray(),
@@ -3013,6 +3068,23 @@ function _convertLegacySchematicSystem(sys, report)
                 e.y = math.max(0, math.min(1 - e.h, e.y))
             end
             bump("updated air outlet(s) to current artwork")
+        end
+        -- Oxygen masks saved while they were a 2 x 2 circle, told apart from the
+        -- system's other circular sinks by their id, which placement builds
+        -- from the catalog label and renaming never touches: now 4 x 4 about
+        -- the same center, kept inside the canvas.
+        local maskBody = sys.systemType == "OXYGEN" and e.shapeType == "circle" and not e.spritePath
+            and _oxygenMask.BODY[tostring(e.id):match("^(.-)_%d+$") or ""]
+        if maskBody then
+            e.shapeType = "rect"
+            e.spritePath = maskBody
+            e.terminals = copyPorts(_oxygenMask.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                e.x = math.max(0, math.min(1 - e.w * 2, e.x - e.w / 2))
+                e.y = math.max(0, math.min(1 - e.h * 2, e.y - e.h / 2))
+                e.w, e.h = e.w * 2, e.h * 2
+            end
+            bump("updated oxygen mask(s) to mask artwork")
         end
         -- A MANIFOLD/FUEL MANIFOLD not yet on the current generated design
         -- (no sprite, and MANIFOLD is the only componentType "path" rect
@@ -14571,27 +14643,36 @@ function schematicRepair_convertsOxygenTankTest()
     return 1
 end
 
--- Every demo system is one source, one gate and one sink wired in a row, dead
--- until the gate is worked, live to the sink after; and needs no repair.
+-- Every demo system is one source, one gate and one sink wired in a row
+-- (OXYGEN: a manifold feeding one of each mask), dead until the gate is worked,
+-- live to every sink after; and needs no repair.
 function demoAircraftCircuitsTest()
     local aircraft = _buildDemoAircraft()
     if #aircraft.systems ~= #SCHEMATIC_CATALOG then return -1 end
     if #_verifyAndRepairSchematicStore({ aircraft = { aircraft } }).conversions ~= 0 then return -2 end
     for i, sys in ipairs(aircraft.systems) do
-        if #sys.elements ~= 2 or #sys.controls ~= 1 or #sys.wires ~= 2 then return -100 - i end
-        local source, sink, gate = sys.elements[1], sys.elements[2], sys.controls[1]
-        local types = { [source.id] = source.componentType, [sink.id] = sink.componentType, [gate.id] = gate.componentType }
-        local sinkRole = sys.systemType == "ELECTRICAL" and "path" or "sink"
+        local branches = _DEMO_CIRCUITS[sys.systemType].branches
+        local numElements = branches and 2 + #branches or 2
+        if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
+        local source, gate = sys.elements[1], sys.controls[1]
+        local types, sinks = { [gate.id] = gate.componentType }, {}
+        for _, e in ipairs(sys.elements) do
+            types[e.id] = e.componentType
+            if e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
+        end
         if not source.voltage or not source.poweredColor then return -150 - i end
-        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or types[sink.id] ~= sinkRole then return -200 - i end
+        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches or 1) then return -200 - i end
         local positions = {}
-        for _, n in ipairs({ source, sink, gate }) do positions[n.id] = { x = n.x, y = n.y } end
+        positions[gate.id] = { x = gate.x, y = gate.y }
+        for _, e in ipairs(sys.elements) do positions[e.id] = { x = e.x, y = e.y } end
         local graph = ModelGraph.buildGraph(sys.elements, sys.controls, sys.wires, types, positions)
         for detent = 0, 1 do
             gate.detentIndex = detent
             local states = ModelSolver.solve(graph, { [source.id] = true },
                 { [gate.id] = _isActivePosition(gate) and "closed" or "open" })
-            if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
+            for _, sink in ipairs(sinks) do
+                if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
+            end
         end
     end
     return 1
@@ -14624,6 +14705,34 @@ function schematicAirOutletTest()
         if not e.fluidHidden then return -30 - i end
     end
     if convert("OXYGEN", 2).spritePath then return -40 end
+    return 1
+end
+
+-- An oxygen mask saved as a circle becomes its own 4 x 4 art once, about the
+-- same center, and shows oxygen only while a source reaches it; the system's
+-- other circular sinks are left alone.
+function schematicOxygenMaskTest()
+    local function circle(id)
+        return { id = id, shapeType = "circle", componentType = "sink", x = 0.2, y = 0.4, w = 0.04, h = 0.02 }
+    end
+    for i, label in ipairs({ "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" }) do
+        local id, body = label .. "_1", _oxygenMask.BODY[label]
+        local mask, other = circle(id), circle("PRESSURE GAUGE_1")
+        local sys = { systemType = "OXYGEN", wires = {}, controls = {}, elements = { mask, other } }
+        for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+        if mask.spritePath ~= body or mask.shapeType ~= "rect" then return -10 * i - 1 end
+        if math.abs(mask.w - 0.08) > 1e-9 or math.abs(mask.h - 0.04) > 1e-9 then return -10 * i - 2 end
+        if math.abs(mask.x - 0.18) > 1e-9 or math.abs(mask.y - 0.39) > 1e-9 then return -10 * i - 3 end
+        if #mask.terminals ~= 1 or mask.terminals == _oxygenMask.TERMINALS then return -10 * i - 4 end
+        if other.spritePath or other.w ~= 0.04 then return -10 * i - 5 end
+        _airOutlet.updateFlow({ elements = { mask, other } }, { [id] = { src = true } })
+        if mask.fluidHidden ~= false or other.fluidHidden ~= nil then return -10 * i - 6 end
+        _airOutlet.updateFlow({ elements = { mask } }, {})
+        if not mask.fluidHidden then return -10 * i - 7 end
+        for _, path in ipairs({ body, _oxygenMask.FLOW[label], _oxygenMask.CROSS }) do
+            if not love.filesystem.getInfo(path) then return -10 * i - 8 end
+        end
+    end
     return 1
 end
 
@@ -16444,6 +16553,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="demoAircraft_oneSourceGateSinkPerSystem",
         ["funcName"]={"demoAircraftCircuitsTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicOxygenMask_artAndFlow",
+        ["funcName"]={"schematicOxygenMaskTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

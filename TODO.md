@@ -18,7 +18,7 @@ standalone purchase.
 - [x] Design its catalog: SOURCE (OXYGEN TANK, bottle/generator), PATH (MANIFOLD, reusing the
       existing generated tube-split pattern), GATE (SHUTOFF VALVE, reusing SWITCH sprites), SINK
       (OXYGEN OUTLET — the same generic "user-named sink" treatment ACTUATOR got, via
-      `suggestedName`)
+      `suggestedName`; since split into CREW MASK, PASSENGER MASK and THERAPEUTIC MASK)
 - [x] Decide its medium: a pressurized-gas system like BLEED AIR/PRESSURIZATION (DUCT
       connectors, shimmer flow) — registered via `model/media/oxygen.lua`, same shape as
       `hydraulic.lua`/`bleedAir.lua`
@@ -191,6 +191,49 @@ distinct *identity* per system, not just functional cues:
         future-proofs the day a gas catalog item gets explicit terminals (or `pathElementIsWet` is
         ever generalized), rather than needing this same discovery repeated later. Test aircraft/data
         used for the live check was deleted afterward — no save-file residue
+
+### Remaining element sprites
+These catalog elements still draw as plain circles/rectangles and need their own artwork
+(39 elements, 44 catalog items; checked ones are done):
+- [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
+- [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
+- [ ] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
+- [ ] CABIN TEMP CONTROLLER (AIR CONDITIONING)
+- [ ] CABLE RUN (FLIGHT CONTROLS)
+- [ ] CONTROL COLUMN (FLIGHT CONTROLS)
+- [ ] CONTROL SURFACE (FLIGHT CONTROLS)
+- [ ] CONTROLLER (PRESSURIZATION)
+- [x] CREW MASK (OXYGEN)
+- [ ] DISCHARGE NOZZLE (FIRE PROTECTION)
+- [ ] DUCT (PNEUMATICS, ICE AND RAIN PROTECTION)
+- [ ] ENGINE (FUEL, POWERPLANT)
+- [ ] FEEL COMPUTER (FLIGHT CONTROLS)
+- [ ] FIRE BOTTLE (FIRE PROTECTION)
+- [ ] FIRE DETECTOR (FIRE PROTECTION)
+- [ ] FIRE WARNING LIGHT (FIRE PROTECTION)
+- [ ] HEAT EXCHANGER (AIR CONDITIONING)
+- [ ] ICE DETECTOR (ICE AND RAIN PROTECTION)
+- [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
+- [ ] IGNITION (POWERPLANT)
+- [ ] MODE SWITCH (PRESSURIZATION)
+- [ ] OIL COOLER (POWERPLANT)
+- [ ] OIL FILTER (POWERPLANT)
+- [ ] PACK (AIR CONDITIONING)
+- [x] PASSENGER MASK (OXYGEN)
+- [ ] PITOT HEAT (ICE AND RAIN PROTECTION)
+- [ ] PRESSURE GAUGE (OXYGEN, FIRE PROTECTION)
+- [ ] PRESSURE REGULATOR (OXYGEN)
+- [ ] RECIRCULATION FAN (AIR CONDITIONING)
+- [ ] RELIEF VALVE (OXYGEN, FUEL)
+- [ ] SAFETY VALVE (PRESSURIZATION)
+- [ ] STALL WARNING (FLIGHT CONTROLS)
+- [ ] STARTER (POWERPLANT)
+- [ ] TEST SWITCH (FIRE PROTECTION)
+- [x] THERAPEUTIC MASK (OXYGEN)
+- [ ] THERMAL DISCHARGE INDICATOR (FIRE PROTECTION)
+- [ ] TRIM ACTUATOR (FLIGHT CONTROLS)
+- [ ] WATER SEPARATOR (AIR CONDITIONING)
+- [ ] WINDSHIELD HEAT (ICE AND RAIN PROTECTION)
 
 ## 3. In-App Purchase / App Store technical setup
 - [x] Feasibility investigated — see Appendix below. **Verdict: feasible.**
