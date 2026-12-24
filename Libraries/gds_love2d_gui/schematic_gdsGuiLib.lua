@@ -3030,7 +3030,7 @@ function gdsGui_schematic_setElementSprite(canvasName, elementId, spritePath)
     if el then el.spritePath = spritePath end
 end
 
--- Pairs a control's body sprite with a "fluid" sprite drawn UNDER it while
+-- Pairs a control's (or element's) body sprite with a "fluid" sprite drawn UNDER it while
 -- that body sprite is showing — e.g. a valve's open-position art with the
 -- stream that passes through its open gate. The fluid is tinted with the
 -- color (or striped color sequence) of a pipe wired to the control, so it
@@ -7140,6 +7140,50 @@ function _colorBlend.resolve(entity, r, g, b, a)
         cb.from[3] + (b - cb.from[3]) * t, cb.from[4] + (a - cb.from[4]) * t
 end
 
+function _pipes.wallGray()
+    return globApp.themeIsDark == false and _pipes.WALL_GRAY_LIGHT or _pipes.WALL_GRAY_DARK
+end
+
+-- A body sprite with a paired fluid sprite (see
+-- gdsGui_schematic_setControlFluidSprite) draws that fluid first, under the
+-- body, in the same color(s) as the connected pipe's own fluid: a wired pipe
+-- that reads as carrying something wins over a gray one, and a multi-source
+-- pipe's color sequence stripes the fluid the same way it stripes the pipe.
+-- Nothing wired: the entity's own resolved color. kind: "control"/"element".
+-- entity.fluidHidden (optional, set by the app): nothing's in there right now.
+function _pipes.drawFluidUnder(canvas, kind, entity, spritePath, x, y, w, h, signature)
+    local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
+    if not fluidPath or entity.fluidHidden then return end
+    local function drawFluid(fr, fg, fb, fa)
+        _drawElementSprite(fluidPath, x, y, w, h, fr, fg, fb, fa, entity.rotation)
+    end
+    local pickWire, pickSeq, pr, pg, pb, pa
+    for _, wire in ipairs(canvas.wires) do
+        if wire.fromElementId == entity.id or wire.toElementId == entity.id then
+            local seq = gdsGui_schematic_resolveColorSequence(canvas.name, "wire", wire.id, signature)
+            local wr, wg, wb, wa
+            if seq then
+                wr, wg, wb, wa = seq[1][1], seq[1][2], seq[1][3], seq[1][4] or 1
+            else
+                wr, wg, wb, wa = gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", wire.id, signature)
+                wr, wg, wb, wa = _colorBlend.resolve(wire, wr, wg, wb, wa)
+            end
+            if not pickWire or (_pipes.looksPowered(wr, wg, wb) and not _pipes.looksPowered(pr, pg, pb)) then
+                pickWire, pickSeq, pr, pg, pb, pa = wire, seq, wr, wg, wb, wa
+            end
+        end
+    end
+    if pickSeq then
+        local colors = {}
+        for i, sc in ipairs(pickSeq) do colors[i] = { _themedPaletteColor(sc[1], sc[2], sc[3], sc[4] or 1) } end
+        _drawColorSequenceStriped(x, y, w, h, colors, drawFluid)
+    elseif pickWire then
+        drawFluid(pr, pg, pb, pa)
+    else
+        drawFluid(gdsGui_schematic_resolveDisplayColor(canvas.name, kind, entity.id, signature))
+    end
+end
+
 local function _drawElement(canvas, e, signature)
     local ex, ey, ew, eh = _elementPixelRect(canvas, e)
     -- Drawn exactly as resolved (no extra darken), so an element shows the
@@ -7149,7 +7193,18 @@ local function _drawElement(canvas, e, signature)
     local function drawShapeWithColor(r, g, b, a, isHalo)
         local outline = isHalo and 0 or 1
         love.graphics.setColor(r, g, b, a)
-        if e.spritePath then
+        if e.spritePath and _pipes.neutralControlSprites[e.spritePath] then
+            -- Pipe-wall gray whatever the flow; only the fluid inside glows.
+            local path = e.spritePath
+            if isHalo then
+                path = not e.fluidHidden and _pipes.controlFluidSprites[path] or nil
+            else
+                local gray = _pipes.wallGray()
+                r, g, b = gray, gray, gray
+            end
+            if path then _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, e.rotation) end
+            love.graphics.setColor(1, 1, 1, 1)
+        elseif e.spritePath then
             _drawElementSprite(e.spritePath, ex, ey, ew, eh, r, g, b, a, e.rotation)
             love.graphics.setColor(1, 1, 1, 1)
         elseif e.shapeType == "pipeTree" then
@@ -7197,6 +7252,8 @@ local function _drawElement(canvas, e, signature)
             love.graphics.pop()
         end
     end
+
+    _pipes.drawFluidUnder(canvas, "element", e, e.spritePath, ex, ey, ew, eh, signature)
 
     -- A tank showing its level; its powered-glow halo stays the whole body.
     -- Always top-of-tank-to-bottom oriented, regardless of port location or
@@ -10816,7 +10873,7 @@ local function _drawControl(canvas, c, signature)
     local function drawBodyWithColor(rr, gg, bb, aa)
         rr, gg, bb = rr * darkenMul, gg * darkenMul, bb * darkenMul
         if spritePath and _pipes.neutralControlSprites[spritePath] then
-            local gray = globApp.themeIsDark == false and _pipes.WALL_GRAY_LIGHT or _pipes.WALL_GRAY_DARK
+            local gray = _pipes.wallGray()
             rr, gg, bb = gray, gray, gray
         end
         if spritePath then
@@ -10836,44 +10893,8 @@ local function _drawControl(canvas, c, signature)
         end
     end
 
-    -- A body sprite with a paired fluid sprite (see
-    -- gdsGui_schematic_setControlFluidSprite) draws that fluid first, under
-    -- the body, in the same color(s) as the connected pipe's own fluid: a
-    -- wired pipe that reads as carrying something wins over a gray one, and a
-    -- multi-source pipe's color sequence stripes the fluid the same way it
-    -- stripes the pipe. Nothing wired: the control's own resolved color.
-    local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
-    if fluidPath then
-        local function drawFluid(fr, fg, fb, fa)
-            _drawElementSprite(fluidPath, cx - rad, cy - rad, rad * 2, rad * 2, fr, fg, fb, fa, c.rotation)
-        end
-        local pickWire, pickSeq, pr, pg, pb, pa
-        for _, w in ipairs(canvas.wires) do
-            if w.fromElementId == c.id or w.toElementId == c.id then
-                local seq = gdsGui_schematic_resolveColorSequence(canvas.name, "wire", w.id, signature)
-                local wr, wg, wb, wa
-                if seq then
-                    wr, wg, wb, wa = seq[1][1], seq[1][2], seq[1][3], seq[1][4] or 1
-                else
-                    wr, wg, wb, wa = gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", w.id, signature)
-                    wr, wg, wb, wa = _colorBlend.resolve(w, wr, wg, wb, wa)
-                end
-                if not pickWire or (_pipes.looksPowered(wr, wg, wb) and not _pipes.looksPowered(pr, pg, pb)) then
-                    pickWire, pickSeq, pr, pg, pb, pa = w, seq, wr, wg, wb, wa
-                end
-            end
-        end
-        if pickSeq then
-            local colors = {}
-            for i, sc in ipairs(pickSeq) do colors[i] = { _themedPaletteColor(sc[1], sc[2], sc[3], sc[4] or 1) } end
-            _drawColorSequenceStriped(cx - rad, cy - rad, rad * 2, rad * 2, colors, drawFluid)
-        elseif pickWire then
-            drawFluid(pr, pg, pb, pa)
-        else
-            local fr, fg, fb, fa = gdsGui_schematic_resolveDisplayColor(canvas.name, "control", c.id, signature)
-            drawFluid(fr, fg, fb, fa)
-        end
-    end
+    -- Under the body: the fluid passing through it, if this sprite has any.
+    _pipes.drawFluidUnder(canvas, "control", c, spritePath, cx - rad, cy - rad, rad * 2, rad * 2, signature)
 
     -- Same "stripe it instead of filling solid" treatment as _drawElement
     -- — see its own comment and gdsGui_schematic_resolveColorSequence.
@@ -12780,8 +12801,11 @@ function gdsGui_schematic_released(touchId, x, y)
             -- Finger lifted off an actual pan drag with enough carried
             -- velocity -- coast (gdsGui_schematic_update), rather than
             -- stopping dead. 8.0 px/s, same COAST_STOP_VEL threshold
-            -- outputTxtBox_gdsGuiLib.lua's own scroll coast uses.
-            if canvas.dragKind == "pan" and
+            -- outputTxtBox_gdsGuiLib.lua's own scroll coast uses. Touch
+            -- only: a mouse pan stays exactly 1:1 with the cursor. A mouse
+            -- held still sends no moved events, so its last velocity never
+            -- decays and even a stop-then-release would fling the canvas.
+            if canvas.dragKind == "pan" and touchId ~= "mouse" and
                (math.abs(canvas.panVelX) > 8.0 or math.abs(canvas.panVelY) > 8.0) then
                 canvas._panCoasting = true
             else

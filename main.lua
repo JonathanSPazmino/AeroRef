@@ -671,6 +671,60 @@ end
 _BATTERY_SPRITE_PATH = "Sprites/element_battery.png"
 _BATTERY_TERMINALS = { { x = -0.011, y = -0.476, exitX = 0, exitY = -1 } }
 
+-- OXYGEN TANK's one port, the tip of the valve's side outlet in its artwork.
+-- Also read by _convertLegacySchematicSystem, for ones saved as plain circles.
+_OXYGEN_CYLINDER_SPRITE_PATH = "Sprites/element_oxygenCylinder.png"
+_OXYGEN_CYLINDER_TERMINALS = { { x = 0.255, y = -0.346, exitX = 1, exitY = 0 } }
+
+-- HYDRAULIC's ACTUATOR: the same barrel twice, rod in and rod out, so swapping
+-- them only moves the piston. Its one port is the barrel's left end, the side
+-- that pushes the rod out. A global table: this file is at the 200-local ceiling.
+_actuator = {
+    RETRACTED = "Sprites/element_hydraulicActuatorRetracted.png",
+    EXTENDED = "Sprites/element_hydraulicActuatorExtended.png",
+    FLUID = "Sprites/element_hydraulicActuatorFluid.png",
+    TERMINALS = { { x = -0.481, y = 0, exitX = -1, exitY = 0 } },
+}
+-- Rod out, the barrel holds fluid in the feeding pipe's color; the actuator
+-- itself stays pipe-wall gray, rod in or out.
+gdsGui_schematic_setControlFluidSprite(_actuator.EXTENDED, _actuator.FLUID, _actuator.RETRACTED)
+function _actuator.isActuator(e)
+    return e.spritePath == _actuator.RETRACTED or e.spritePath == _actuator.EXTENDED
+end
+-- Rod out on every actuator with pressure at it, in on the rest.
+-- pressureAt(id): the PSI reaching that element, nil for none. It's not
+-- compared to the actuator's own PSI REQUIREMENT, which is still just text.
+function _actuator.updateSprites(canvas, pressureAt)
+    for _, e in ipairs(canvas.elements) do
+        if _actuator.isActuator(e) then
+            e.spritePath = (pressureAt(e.id) or 0) > 0 and _actuator.EXTENDED or _actuator.RETRACTED
+        end
+    end
+end
+
+-- AIR OUTLET: a round gasper vent seen from the front. BLEED AIR OUTLET: a
+-- flanged duct end seen from the side, with an arrow of air leaving it. Both
+-- meet their duct at the left edge and stay pipe-wall gray; the air takes the
+-- feeding duct's color, and shows only while air reaches the outlet.
+_airOutlet = {
+    BODY = "Sprites/element_airOutlet.png",
+    FLOW = "Sprites/element_airOutletFlow.png",
+    TERMINALS = { { x = -0.469, y = 0, exitX = -1, exitY = 0 } },
+    BLEED_BODY = "Sprites/element_bleedAirOutlet.png",
+    BLEED_FLOW = "Sprites/element_bleedAirOutletFlow.png",
+    BLEED_TERMINALS = { { x = -0.477, y = 0, exitX = -1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_airOutlet.BODY, _airOutlet.FLOW)
+gdsGui_schematic_setControlFluidSprite(_airOutlet.BLEED_BODY, _airOutlet.BLEED_FLOW)
+-- attribution: {nodeId -> set of the sources reaching it}, see model/solver.lua.
+function _airOutlet.updateFlow(canvas, attribution)
+    for _, e in ipairs(canvas.elements) do
+        if e.spritePath == _airOutlet.BODY or e.spritePath == _airOutlet.BLEED_BODY then
+            e.fluidHidden = not (attribution[e.id] and next(attribution[e.id]))
+        end
+    end
+end
+
 -- EJECTOR's ports: motive in on the left, discharge out on the right, and
 -- suction at the very center of its artwork. The suction port leaves on the
 -- vertical axis with no side of its own, so its pipe runs straight up or
@@ -769,11 +823,12 @@ local SCHEMATIC_CATALOG = {
         -- defaultProperties -- PRESSURE already comes from the placement
         -- grid's own source TYPE/VALUE row (same reasoning BATTERY's own
         -- comment, above in the ELECTRICAL catalog, gives for VOLTAGE).
-        { label = "OXYGEN SOURCE", abbrev = "OSRC", kind = "element", shapeType = "circle",
-          gridW = 3, gridH = 3, componentType = "source" },
+        { label = "OXYGEN TANK", abbrev = "OTNK", kind = "element", shapeType = "rect",
+          spritePath = _OXYGEN_CYLINDER_SPRITE_PATH,
+          gridW = 3, gridH = 5, componentType = "source", terminals = _OXYGEN_CYLINDER_TERMINALS },
         -- Steps the bottle's own high stored pressure down to regulated line
         -- pressure before it ever reaches MANIFOLD -- a real fitting between
-        -- OXYGEN SOURCE and the rest of the system, same inline placement a
+        -- OXYGEN TANK and the rest of the system, same inline placement a
         -- real aircraft's own reducer sits at. componentType "path" ("just
         -- carries whatever reaches it", per model/graph.lua's own node-role
         -- comment), not "gate": it isn't pilot-operated, so there's nothing
@@ -1050,9 +1105,8 @@ local SCHEMATIC_CATALOG = {
         -- RELIEF VALVE/SAFETY VALVE's own comments already explain for
         -- their systems); just the element and its own stated requirement
         -- for now, read back off entity.properties the same way any other
-        -- custom property is. shapeType "circle" is a placeholder look
-        -- (reusing RELIEF VALVE/SAFETY VALVE's own plain-sink shape) until
-        -- a real actuator symbol replaces it.
+        -- custom property is. Placed with its rod in; _actuator.updateSprites
+        -- runs it out while a source with any pressure reaches it.
         -- suggestedName = "USER#_ACT" (gdsGui_schematic_armElementPlacement's
         -- own optional override, see its own comment) pre-fills the
         -- placement grid's NAME with that literal text instead of the usual
@@ -1063,8 +1117,9 @@ local SCHEMATIC_CATALOG = {
         -- "ACT" (same short-code convention every other item's own abbrev
         -- follows) purely for this one's own generated element id, since
         -- suggestedName now covers the NAME row entirely.
-        { label = "ACTUATOR", abbrev = "ACT", kind = "element", shapeType = "circle",
-          defaultProperties = {"PSI REQUIREMENT"}, gridW = 2, gridH = 2, componentType = "sink",
+        { label = "ACTUATOR", abbrev = "ACT", kind = "element", shapeType = "rect",
+          spritePath = _actuator.RETRACTED, terminals = _actuator.TERMINALS,
+          defaultProperties = {"PSI REQUIREMENT"}, gridW = 5, gridH = 2, componentType = "sink",
           suggestedName = "USER#_ACT" },
     }},
     { system = "FUEL", pipeConnectors = "PIPE", items = {
@@ -1193,8 +1248,9 @@ local SCHEMATIC_CATALOG = {
         -- uses (same "_OUT" suffix, since both are a duct system's generic
         -- consuming end) -- overwrite "USER#" with whatever this one
         -- actually is, leaving "_OUT" in place.
-        { label = "BLEED AIR OUTLET", abbrev = "BOUT", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+        { label = "BLEED AIR OUTLET", abbrev = "BOUT", kind = "element", shapeType = "rect",
+          spritePath = _airOutlet.BLEED_BODY, terminals = _airOutlet.BLEED_TERMINALS,
+          gridW = 4, gridH = 3, componentType = "sink", suggestedName = "USER#_OUT" },
     }},
     { system = "PRESSURIZATION", pipeConnectors = "DUCT", items = {
         -- The cabin's own pressurization air supply -- bled off the
@@ -1262,7 +1318,7 @@ local SCHEMATIC_CATALOG = {
     -- bottle, manifold, or nozzle.
     { system = "FIRE PROTECTION", pipeConnectors = "DUCT", items = {
         -- The extinguishing-agent cylinder itself -- always "there" whenever
-        -- placed, same always-on-when-placed role OXYGEN SOURCE/BLEED AIR
+        -- placed, same always-on-when-placed role OXYGEN TANK/BLEED AIR
         -- SOURCE play in their own systems. No defaultProperties -- PRESSURE
         -- already comes from the placement grid's own source TYPE/VALUE row
         -- (same reasoning BATTERY's own comment, above in the ELECTRICAL
@@ -1656,8 +1712,9 @@ local SCHEMATIC_CATALOG = {
         -- separate catalog row per zone, same reasoning OXYGEN OUTLET/
         -- ANTI-ICE OUTLET's own comments give. suggestedName = "USER#_OUT"
         -- is the identical fill-in-the-blank template those already use.
-        { label = "AIR OUTLET", abbrev = "ACOU", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+        { label = "AIR OUTLET", abbrev = "ACOU", kind = "element", shapeType = "rect",
+          spritePath = _airOutlet.BODY, terminals = _airOutlet.TERMINALS,
+          gridW = 3, gridH = 3, componentType = "sink", suggestedName = "USER#_OUT" },
     }},
 }
 
@@ -1760,26 +1817,64 @@ local function _titleCase(s)
     return table.concat(words, " ")
 end
 
+-- What each DEMO AIRCRAFT system is made of: one source, one gate, one sink,
+-- by catalog label. from: the system whose catalog has the source, for the two
+-- fed by engine bleed air rather than a source of their own. ELECTRICAL's sink
+-- is a BUS carrying a load, since its loads only exist on a bus. positions:
+-- only where the catalog's own order doesn't match the switch art's
+-- open-then-closed order. A global, like the functions below: this file is at
+-- Lua's 200-local ceiling.
+_DEMO_CIRCUITS = {
+    ["OXYGEN"]                  = { source = "OXYGEN TANK", gate = "SHUTOFF VALVE", sink = "OXYGEN OUTLET", supply = 1850 },
+    ["ELECTRICAL"]              = { source = "BATTERY", gate = "SWITCH", sink = "BUS", supply = 28,
+                                    loads = { { name = "LIGHT", amps = 5 } } },
+    ["HYDRAULIC"]               = { source = "ACCUMULATOR", gate = "SHUTOFF VALVE", sink = "ACTUATOR", supply = 3000 },
+    ["FUEL"]                    = { source = "FUEL TANK", gate = "FUEL SHUTOFF VALVE", sink = "ENGINE" },
+    ["PNEUMATICS"]              = { source = "BLEED AIR SOURCE", gate = "BLEED VALVE", sink = "BLEED AIR OUTLET", supply = 45 },
+    ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45 },
+    ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600 },
+    ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", sink = "ENGINE" },
+    ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
+                                    sink = "ANTI-ICE OUTLET", supply = 45 },
+    ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
+                                    positions = { "OPEN", "CLOSED" }, supply = 20 },
+    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE",
+                                    sink = "AIR OUTLET", supply = 45 },
+}
+
+-- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
+-- another revision is rebuilt on the next launch (see love.load()).
+_DEMO_AIRCRAFT_REVISION = 4
+
+function _demoCatalogItem(systemType, label)
+    for _, entry in ipairs(SCHEMATIC_CATALOG) do
+        if entry.system == systemType then
+            for _, item in ipairs(entry.items) do
+                if item.label == label then return item end
+            end
+        end
+    end
+end
+
+-- mainCanvas' unzoomed size in pixels, which the catalog's grid sizes are
+-- fractions of; its size in the default window before the canvas exists.
+function _demoCanvasSize()
+    for _, canvas in ipairs(globApp.objects.schematics or {}) do
+        if canvas.name == "mainCanvas" then return canvas.contentW, canvas.contentH end
+    end
+    return 212, 409
+end
+
 -- One pre-built, read-only system per SCHEMATIC_CATALOG type, shipped
 -- together inside the DEMO AIRCRAFT (see _buildDemoAircraft) so every paid
--- system type has something to look at, in CONTROL mode, with no purchase
--- at all. Same minimal source -> wire -> sink, gated by one switch with a
--- single pre-taught snapshot, as _buildDemoSystem above -- just
--- parameterized per systemType instead of hardcoded to ELECTRICAL, and
--- colored from that type's own medium (model/media/registry.lua) instead
--- of a hardcoded green, so the wire actually shows that system's own
--- signature "powered" color once the switch is flipped ON. No
--- componentType on any element/control here, same as _buildDemoSystem's own
--- gen1/pump1/sw1 -- it's only consulted by design-mode graph inference,
--- which a snapshot-driven control-mode-only showcase never exercises.
--- Not local: see _paidSystemTypes' own comment on main.lua's 200-local
--- ceiling.
+-- system type has something to look at, in CONTROL mode, with no purchase at
+-- all: a source, a gate that starts shut, and a sink, left to right (see
+-- _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
+-- No snapshots -- the solver colors it as the gate is worked. Not local: see
+-- _paidSystemTypes' own comment on main.lua's 200-local ceiling.
 function _buildDemoCatalogSystem(catalogEntry)
     local systemType = catalogEntry.system
-    local medium = require("model.media.registry").get(systemType)
-    local poweredColor = (medium and medium.style and medium.style.powered) or {1, 1, 0, 1}
     local now = os.date("%Y-%m-%d %H:%M:%S")
-    local typeName = _titleCase(systemType)
 
     -- A baked override for this systemType (see demoAircraftBaked.lua's own
     -- header comment) replaces the generic template below entirely --
@@ -1806,28 +1901,86 @@ function _buildDemoCatalogSystem(catalogEntry)
         return baked
     end
 
-    return {
-        id = "sys_demo_" .. systemType, name = typeName .. " System", systemType = systemType,
+    local sys = {
+        id = "sys_demo_" .. tostring(systemType), name = _titleCase(systemType or "Demo") .. " System", systemType = systemType,
         createdAt = now, modifiedAt = now,
-        elements = {
-            { id = "demoSrc", shapeType = "rect", x = 0.15, y = 0.15, w = 0.16, h = 0.10,
-              label = typeName .. " SRC", defaultColor = {0.55, 0.55, 0.55, 1} },
-            { id = "demoSink", shapeType = "circle", x = 0.70, y = 0.65, w = 0.14, h = 0.10,
-              label = typeName .. " OUT", defaultColor = {0.55, 0.55, 0.55, 1} },
-        },
-        wires = {
-            { id = "demoWire", fromElementId = "demoSrc", toElementId = "demoSink",
-              defaultColor = {0.55, 0.55, 0.55, 1} },
-        },
-        controls = {
-            { id = "demoSw", x = 0.15, y = 0.55, numDetents = 2, positions = {"OFF", "ON"},
-              detentIndex = 0, label = "SW", callbackFunc = "schematicDemoSwitchChanged" },
-        },
-        annunciators = {},
-        snapshots = {
-            ["demoSw=1"] = { elements = {}, wires = { demoWire = poweredColor }, timestamp = now },
-        },
+        elements = {}, wires = {}, controls = {}, annunciators = {}, snapshots = {},
     }
+    local circuit = _DEMO_CIRCUITS[systemType]
+    if not circuit then return sys end
+
+    local source = _demoCatalogItem(circuit.from or systemType, circuit.source)
+    local gate   = _demoCatalogItem(systemType, circuit.gate)
+    local sink   = _demoCatalogItem(systemType, circuit.sink)
+    local isPipe = _findCatalogEntryForType(systemType).pipeConnectors == "PIPE"
+    local canvasW, canvasH = _demoCanvasSize()
+    local function gray() return { 0.75, 0.75, 0.75, 1 } end
+    local function copyList(list)
+        if not list then return nil end
+        local out = {}
+        for i, item in ipairs(list) do
+            out[i] = item
+            if type(item) == "table" then
+                out[i] = {}
+                for k, v in pairs(item) do out[i][k] = v end
+            end
+        end
+        return out
+    end
+
+    -- Grid units (2 pixels each) around the gate's center, with GAP units of
+    -- pipe on each side of it. A port on an item's side is lined up with the
+    -- gate so its pipe runs straight; one on top (BATTERY) sits below it.
+    local GAP, gateHalf = 4, gate.gridSize / 2
+    local function offsetY(item)
+        local port = item.terminals and item.terminals[1]
+        if not port then return 0 end
+        if port.exitY ~= 0 then return 3 - port.y * item.gridH end
+        return -port.y * item.gridH
+    end
+    local centerX = (source.gridW - sink.gridW) / 2 -- of the whole row, from the gate
+    local function toX(units) return 0.5 + (units + centerX) * 2 / canvasW end
+    local function toY(units) return 0.5 + units * 2 / canvasH end
+    local function addElement(item, centerUnits, voltage)
+        local y = offsetY(item)
+        local e = {
+            id = item.label .. "_1", label = item.abbrev .. "_1", shapeType = item.shapeType,
+            spritePath = item.spritePath, componentType = item.componentType, terminals = copyList(item.terminals),
+            x = toX(centerUnits - item.gridW / 2), y = toY(y - item.gridH / 2),
+            w = item.gridW * 2 / canvasW, h = item.gridH * 2 / canvasH,
+            rotation = 0, defaultColor = gray(), properties = {}, voltage = voltage,
+        }
+        table.insert(sys.elements, e)
+        return e
+    end
+    -- supply: PSI, volts or pounds, by system. Never nil: a source with no value
+    -- set colors nothing (see _colorForSource), so an unpressurized tank is 0.
+    local src = addElement(source, -(gateHalf + GAP + source.gridW / 2), circuit.supply or 0)
+    local medium = require("model.media.registry").get(systemType)
+    src.poweredColor = copyList(medium and medium.style and medium.style.powered)
+    local out = addElement(sink, gateHalf + GAP + sink.gridW / 2)
+    out.loads = copyList(circuit.loads)
+    -- Full, and with no capacity set it stays full however long it's left running.
+    if isPipe then src.fillPercent = 100 end
+
+    local gateId = gate.label .. "_1"
+    sys.controls[1] = {
+        id = gateId, label = gate.abbrev .. "_1", x = toX(0), y = toY(0),
+        positions = copyList(circuit.positions or gate.presets[1]), numDetents = 2, detentIndex = 0,
+        spritePaths = copyList(gate.spritePaths), terminals = copyList(gate.terminals),
+        componentType = gate.componentType, defaultColor = gray(), colorDarkenMul = 1,
+        rotation = 270, -- its two ports, top and bottom in the art, face left and right
+        radiusScale = gate.gridSize / (0.045 * math.min(canvasW, canvasH)), -- see the library's _controlGridRadiusScale
+    }
+    for i, ends in ipairs({ { src.id, gateId, src.terminals and 1, 1 }, { gateId, out.id, 2, out.terminals and 1 } }) do
+        sys.wires[i] = {
+            id = ends[1] .. "_to_" .. ends[2], fromElementId = ends[1], toElementId = ends[2],
+            fromTerminal = ends[3] or nil, toTerminal = ends[4] or nil, defaultColor = gray(),
+            -- Liquid only moves without a pump along pipes marked downhill.
+            gravityDirection = isPipe and "forward" or nil,
+        }
+    end
+    return sys
 end
 
 -- The app's one shipped, non-editable showcase aircraft: every
@@ -1849,6 +2002,7 @@ function _buildDemoAircraft()
     return {
         id = "aircraft_demo", name = "DEMO AIRCRAFT", isDemo = true,
         createdAt = now, modifiedAt = now, thumbnail = "jet", systems = systems,
+        demoRevision = _DEMO_AIRCRAFT_REVISION,
         bgAircraft = true, bgAsu = true, bgGpu = true, bgFuel = true,
     }
 end
@@ -2810,6 +2964,55 @@ function _convertLegacySchematicSystem(sys, report)
         if e.spritePath == _BATTERY_SPRITE_PATH and not e.terminals then
             e.terminals = copyPorts(_BATTERY_TERMINALS)
             bump("added battery terminal(s)")
+        end
+        -- Oxygen tanks saved while they were a plain circle (OXYGEN TANK is the
+        -- only "source" element that system's catalog has), or while the
+        -- cylinder was 3 x 3 grid units: both become 3 wide by 5 tall about
+        -- the same center, kept inside the canvas.
+        if (sys.systemType == "OXYGEN" and e.componentType == "source"
+            and e.shapeType == "circle" and not e.spritePath)
+           or (e.spritePath == _OXYGEN_CYLINDER_SPRITE_PATH and not samePorts(e.terminals, _OXYGEN_CYLINDER_TERMINALS)) then
+            e.shapeType = "rect"
+            e.spritePath = _OXYGEN_CYLINDER_SPRITE_PATH
+            e.terminals = copyPorts(_OXYGEN_CYLINDER_TERMINALS)
+            if e.y and e.h then
+                local h = e.h * 5 / 3
+                e.y = math.max(0, math.min(1 - h, e.y - (h - e.h) / 2))
+                e.h = h
+            end
+            bump("updated oxygen tank(s) to the current cylinder")
+        end
+        -- Actuators saved while they were a 2 x 2 circle (ACTUATOR is the only
+        -- "sink" element HYDRAULIC's catalog has): now 5 wide, growing to the
+        -- right so the port end stays where it was, kept inside the canvas.
+        if sys.systemType == "HYDRAULIC" and e.componentType == "sink"
+           and e.shapeType == "circle" and not e.spritePath then
+            e.shapeType = "rect"
+            e.spritePath = _actuator.RETRACTED
+            e.terminals = copyPorts(_actuator.TERMINALS)
+            if e.x and e.w then
+                e.w = e.w * 5 / 2
+                e.x = math.max(0, math.min(1 - e.w, e.x))
+            end
+            bump("updated actuator(s) to actuator artwork")
+        end
+        -- Air outlets saved while they were a 2 x 2 circle (the only "sink"
+        -- element either catalog has), or a bleed air one while it shared the
+        -- 3 x 3 gasper: now 3 x 3 (4 x 3 for bleed air), from the same top
+        -- left corner.
+        local isBleed = sys.systemType == "PNEUMATICS"
+        if (isBleed or sys.systemType == "AIR CONDITIONING") and e.componentType == "sink"
+           and ((e.shapeType == "circle" and not e.spritePath) or (isBleed and e.spritePath == _airOutlet.BODY)) then
+            local oldSize = e.spritePath and 3 or 2 -- grid units, both ways
+            e.shapeType = "rect"
+            e.spritePath = isBleed and _airOutlet.BLEED_BODY or _airOutlet.BODY
+            e.terminals = copyPorts(isBleed and _airOutlet.BLEED_TERMINALS or _airOutlet.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                e.w, e.h = e.w * (isBleed and 4 or 3) / oldSize, e.h * 3 / oldSize
+                e.x = math.max(0, math.min(1 - e.w, e.x))
+                e.y = math.max(0, math.min(1 - e.h, e.y))
+            end
+            bump("updated air outlet(s) to current artwork")
         end
         -- A MANIFOLD/FUEL MANIFOLD not yet on the current generated design
         -- (no sprite, and MANIFOLD is the only componentType "path" rect
@@ -4038,6 +4241,9 @@ local function _solveCurrentSchematic()
         end
         return best
     end
+
+    _actuator.updateSprites(canvas, maxPressureReaching)
+    _airOutlet.updateFlow(canvas, attribution)
 
     -- A wire is live only when one of its ends actually feeds power into
     -- it (ModelSolver.wireFeed), and takes that end's color. Being reached
@@ -7834,13 +8040,24 @@ function love.load()
     -- so an existing save picks it up too on the first launch after this
     -- feature shipped. Checked by aircraft.isDemo, not by id, so a
     -- hand-edited save missing it still gets it back.
+    -- One saved by a build with different demo content is rebuilt too, in its
+    -- own place in the list; its gallery order is all that's the user's.
+    _demoAircraftRebuilt = nil
     local _hasDemoAircraft = false
-    for _, a in ipairs(schematicStore.aircraft) do
-        if a.isDemo then _hasDemoAircraft = true; break end
+    for i, a in ipairs(schematicStore.aircraft) do
+        if a.isDemo then
+            _hasDemoAircraft = true
+            if a.demoRevision ~= _DEMO_AIRCRAFT_REVISION then
+                _demoAircraftRebuilt = _buildDemoAircraft()
+                _demoAircraftRebuilt.systemGalleryOrder = a.systemGalleryOrder
+                schematicStore.aircraft[i] = _demoAircraftRebuilt
+            end
+            break
+        end
     end
     if not _hasDemoAircraft then
-        table.insert(schematicStore.aircraft, 1, _buildDemoAircraft())
-        _saveSchematicStore()
+        _demoAircraftRebuilt = _buildDemoAircraft()
+        table.insert(schematicStore.aircraft, 1, _demoAircraftRebuilt)
     end
 
     -- Structural + duplicate-id repair always runs (cheap, protective, not
@@ -8855,6 +9072,13 @@ function love.load()
         {1, 1, 1, 1}, "", 12, nil
     )
     gdsGui_schematic_create("mainCanvas", "SystemSchematic", schCanvasXFrac, schCanvasYFrac, "LT", schCanvasWFrac, schCanvasHFrac)
+    -- A demo aircraft built above was sized for the default window; now that
+    -- the canvas exists, size it for this screen (see _demoCanvasSize).
+    if _demoAircraftRebuilt then
+        _demoAircraftRebuilt.systems = _buildDemoAircraft().systems
+        _demoAircraftRebuilt = nil
+        _saveSchematicStore()
+    end
     -- Initial wheel layout at scroll 0 — matches every tool's own
     -- fraction-based position above exactly (so this is a no-op for their
     -- on-screen spot), but it's what actually populates
@@ -10497,8 +10721,34 @@ _PAYWALL_PREVIEW_MARGIN = 20
 function _buildPaywallPreview(systemType)
     local medium = systemType and require("model.media.registry").get(systemType)
     local sys = _buildDemoCatalogSystem({ system = systemType })
+    -- The demo is drawn to scale, a small thing in the middle of its canvas, so
+    -- it's enlarged here to fill the preview, its gate included as a plain sprite.
+    local canvasW, canvasH = _demoCanvasSize()
+    local _, _, previewW, previewH = _paywallPreviewRect()
+    previewW, previewH = previewW or 300, previewH or 150
+    local items = {}
+    for _, e in ipairs(sys.elements) do table.insert(items, e) end
+    for _, c in ipairs(sys.controls) do
+        if c.spritePaths then
+            local r = c.radiusScale and c.radiusScale * 0.045 * math.min(canvasW, canvasH) or 2
+            table.insert(items, { id = c.id, spritePath = c.spritePaths[#c.spritePaths], rotation = c.rotation,
+                defaultColor = c.defaultColor, x = c.x - r / canvasW, y = c.y - r / canvasH,
+                w = 2 * r / canvasW, h = 2 * r / canvasH })
+        end
+    end
+    local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+    for _, e in ipairs(items) do
+        x0, y0 = math.min(x0, e.x * canvasW), math.min(y0, e.y * canvasH)
+        x1, y1 = math.max(x1, (e.x + e.w) * canvasW), math.max(y1, (e.y + e.h) * canvasH)
+    end
+    local scale = math.min(previewW * 0.8 / math.max(x1 - x0, 1), previewH * 0.7 / math.max(y1 - y0, 1))
+    for _, e in ipairs(items) do
+        e.x = 0.5 + (e.x * canvasW - (x0 + x1) / 2) * scale / previewW
+        e.y = 0.5 + (e.y * canvasH - (y0 + y1) / 2) * scale / previewH
+        e.w, e.h = e.w * canvasW * scale / previewW, e.h * canvasH * scale / previewH
+    end
     return {
-        elements = sys.elements, wires = sys.wires, controls = sys.controls,
+        elements = items, wires = sys.wires, controls = {},
         color = (medium and medium.style and medium.style.powered) or {0.55, 0.55, 0.55, 1},
         motion = medium and medium.flow,
     }
@@ -10745,6 +10995,7 @@ function testingImportDemoAircraftPressed()
         return
     end
     imported.isDemo = true -- defensive -- see this function's own comment
+    imported.demoRevision = _DEMO_AIRCRAFT_REVISION -- or the next launch would rebuild over it
     -- Every hard-coded "aircraft_demo" lookup elsewhere (this file's own
     -- currentAircraftId check two lines down, _findAircraft("aircraft_demo")
     -- in testingExportDemoAircraftPressed above) assumes this exact id --
@@ -14142,6 +14393,31 @@ function schematicReshapeFreeRotationTest()
     return result
 end
 
+-- A mouse pan moves the canvas exactly as far as the cursor and stops dead on
+-- release; a touch pan still coasts.
+function schematicMousePanNoCoastTest()
+    local canvas, _, restore = _reshapeTestSetup("unitTestCanvasMousePan")
+    local previousDt = globApp.lastDt
+    globApp.lastDt = 1 / 60
+    canvas.mode = "control"
+    local result = 1
+    local x0, y0 = canvas.x + canvas.w * 0.8, canvas.y + canvas.h * 0.8
+    local function pan(id)
+        canvas.panX, canvas.panY = -100, -100
+        gdsGui_schematic_pressed(id, x0, y0)
+        gdsGui_schematic_moved(id, x0 - 20, y0 - 10)
+        gdsGui_schematic_released(id, x0 - 20, y0 - 10)
+        gdsGui_schematic_update(1 / 60)
+    end
+    pan("mouse")
+    if canvas.panX ~= -120 or canvas.panY ~= -110 then result = -1 end
+    pan("t")
+    if canvas.panX >= -120 or canvas.panY >= -110 then result = -2 end
+    globApp.lastDt = previousDt
+    restore()
+    return result
+end
+
 -- Renaming to a label already in use by another annunciator (shared
 -- namespace with elements/controls — see _labelInUse) must be rejected, same
 -- as it would be for an element — the target keeps its original label.
@@ -14262,6 +14538,112 @@ function schematicRepair_convertsLegacySystemTest()
     if #repair.conversions < 7 then return -10 end
     if not _buildSchematicCompatNotice("ok", repair):find("earlier version") then return -11 end
     if #_verifyAndRepairSchematicStore(store).conversions ~= 0 then return -12 end
+    return 1
+end
+
+-- An OXYGEN TANK saved as a plain circle gets the cylinder art and its port;
+-- the system's other circles, and circular sources elsewhere, are left alone.
+function schematicRepair_convertsOxygenTankTest()
+    local function convert(systemType)
+        local sys = { systemType = systemType, wires = {}, controls = {}, elements = {
+            { id = "src", shapeType = "circle", componentType = "source", x = 0.2, y = 0.4, w = 0.09, h = 0.03 },
+            { id = "out", shapeType = "circle", componentType = "sink" },
+        } }
+        local count = 0
+        _convertLegacySchematicSystem(sys, function() count = count + 1 end)
+        local first = count
+        _convertLegacySchematicSystem(sys, function() count = count + 1 end)
+        return sys.elements[1], sys.elements[2], first, count - first
+    end
+    local src, out, first, second = convert("OXYGEN")
+    if src.spritePath ~= _OXYGEN_CYLINDER_SPRITE_PATH or src.shapeType ~= "rect" then return -1 end
+    if not src.terminals or #src.terminals ~= 1 or src.terminals == _OXYGEN_CYLINDER_TERMINALS then return -2 end
+    if out.spritePath or out.terminals or out.shapeType ~= "circle" then return -3 end
+    if first ~= 1 or second ~= 0 then return -4 end
+    if convert("PNEUMATICS").spritePath then return -5 end
+    if math.abs(src.h - 0.05) > 1e-9 or math.abs(src.y - 0.39) > 1e-9 or src.w ~= 0.09 then return -6 end
+    -- One saved with the earlier 3 x 3 cylinder grows the same way, once.
+    local old = { id = "c", shapeType = "rect", componentType = "source", x = 0.2, y = 0.001, w = 0.09, h = 0.03,
+        spritePath = _OXYGEN_CYLINDER_SPRITE_PATH, terminals = { { x = 0.153, y = -0.346, exitX = 1, exitY = 0 } } }
+    local sys = { systemType = "OXYGEN", wires = {}, controls = {}, elements = { old } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if math.abs(old.h - 0.05) > 1e-9 or old.y ~= 0 or old.terminals[1].x ~= _OXYGEN_CYLINDER_TERMINALS[1].x then return -7 end
+    return 1
+end
+
+-- Every demo system is one source, one gate and one sink wired in a row, dead
+-- until the gate is worked, live to the sink after; and needs no repair.
+function demoAircraftCircuitsTest()
+    local aircraft = _buildDemoAircraft()
+    if #aircraft.systems ~= #SCHEMATIC_CATALOG then return -1 end
+    if #_verifyAndRepairSchematicStore({ aircraft = { aircraft } }).conversions ~= 0 then return -2 end
+    for i, sys in ipairs(aircraft.systems) do
+        if #sys.elements ~= 2 or #sys.controls ~= 1 or #sys.wires ~= 2 then return -100 - i end
+        local source, sink, gate = sys.elements[1], sys.elements[2], sys.controls[1]
+        local types = { [source.id] = source.componentType, [sink.id] = sink.componentType, [gate.id] = gate.componentType }
+        local sinkRole = sys.systemType == "ELECTRICAL" and "path" or "sink"
+        if not source.voltage or not source.poweredColor then return -150 - i end
+        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or types[sink.id] ~= sinkRole then return -200 - i end
+        local positions = {}
+        for _, n in ipairs({ source, sink, gate }) do positions[n.id] = { x = n.x, y = n.y } end
+        local graph = ModelGraph.buildGraph(sys.elements, sys.controls, sys.wires, types, positions)
+        for detent = 0, 1 do
+            gate.detentIndex = detent
+            local states = ModelSolver.solve(graph, { [source.id] = true },
+                { [gate.id] = _isActivePosition(gate) and "closed" or "open" })
+            if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
+        end
+    end
+    return 1
+end
+
+-- Saved air outlets move to their own system's art and size once, a bleed air
+-- one from the gasper it briefly shared too, and show air only while a source
+-- reaches them.
+function schematicAirOutletTest()
+    local function convert(systemType, units, spritePath)
+        local e = { id = "o", shapeType = spritePath and "rect" or "circle", spritePath = spritePath,
+            componentType = "sink", x = 0.2, y = 0.4, w = 0.02 * units, h = 0.01 * units }
+        for _ = 1, 2 do
+            _convertLegacySchematicSystem({ systemType = systemType, wires = {}, controls = {}, elements = { e } }, function() end)
+        end
+        return e
+    end
+    for i, case in ipairs({
+        { convert("AIR CONDITIONING", 2), _airOutlet.BODY, 3 },
+        { convert("AIR CONDITIONING", 3, _airOutlet.BODY), _airOutlet.BODY, 3 },
+        { convert("PNEUMATICS", 2), _airOutlet.BLEED_BODY, 4 },
+        { convert("PNEUMATICS", 3, _airOutlet.BODY), _airOutlet.BLEED_BODY, 4 },
+    }) do
+        local e, body, width = case[1], case[2], case[3]
+        if e.spritePath ~= body or e.shapeType ~= "rect" then return -i end
+        if math.abs(e.w - 0.02 * width) > 1e-9 or math.abs(e.h - 0.03) > 1e-9 or e.x ~= 0.2 or e.y ~= 0.4 then return -10 - i end
+        _airOutlet.updateFlow({ elements = { e } }, { o = { src = true } })
+        if e.fluidHidden then return -20 - i end
+        _airOutlet.updateFlow({ elements = { e } }, {})
+        if not e.fluidHidden then return -30 - i end
+    end
+    if convert("OXYGEN", 2).spritePath then return -40 end
+    return 1
+end
+
+-- An actuator saved as a circle becomes the 5-wide art once, and its rod
+-- follows the pressure reaching it; other elements keep their own art.
+function schematicActuatorTest()
+    local act = { id = "a", shapeType = "circle", componentType = "sink", x = 0.2, y = 0.4, w = 0.04, h = 0.02 }
+    local sys = { systemType = "HYDRAULIC", wires = {}, controls = {}, elements = { act } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if act.spritePath ~= _actuator.RETRACTED or act.shapeType ~= "rect" then return -1 end
+    if math.abs(act.w - 0.1) > 1e-9 or act.x ~= 0.2 or act.h ~= 0.02 then return -2 end
+    if #act.terminals ~= 1 or act.terminals == _actuator.TERMINALS then return -3 end
+    local other = { id = "b", spritePath = _BATTERY_SPRITE_PATH }
+    local canvas = { elements = { act, other } }
+    for _, case in ipairs({ { 3000, _actuator.EXTENDED }, { 0, _actuator.RETRACTED }, { 50, _actuator.EXTENDED },
+                            { -1, _actuator.RETRACTED } }) do
+        _actuator.updateSprites(canvas, function() return case[1] end)
+        if act.spritePath ~= case[2] then return -4 end
+    end
+    if other.spritePath ~= _BATTERY_SPRITE_PATH then return -5 end
     return 1
 end
 
@@ -16035,6 +16417,11 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
+    gdsGui_dev_testExecute {["id"]="schematic_pan_mouseDoesNotCoast",
+        ["funcName"]={"schematicMousePanNoCoastTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
     gdsGui_dev_testExecute {["id"]="schematic_annunciatorEditMenu_recolors",
         ["funcName"]={"schematicAnnunciatorColorEditTest"},
         ["funcParameters"]={0},
@@ -16052,6 +16439,26 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicStore_repair_dedupesElementIds",
         ["funcName"]={"schematicRepair_dedupesElementIdsTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="demoAircraft_oneSourceGateSinkPerSystem",
+        ["funcName"]={"demoAircraftCircuitsTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicAirOutlet_ventArtAndFlow",
+        ["funcName"]={"schematicAirOutletTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicActuator_artFollowsPressure",
+        ["funcName"]={"schematicActuatorTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicRepair_convertsOxygenTank",
+        ["funcName"]={"schematicRepair_convertsOxygenTankTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

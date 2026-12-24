@@ -15,7 +15,7 @@ standalone purchase.
   call. Exact per-system/bundle price TBD — decided when the app is ready to ship, not before.
 
 ## 0. Build the OXYGEN system (new, free-tier anchor)
-- [x] Design its catalog: SOURCE (OXYGEN SOURCE, bottle/generator), PATH (MANIFOLD, reusing the
+- [x] Design its catalog: SOURCE (OXYGEN TANK, bottle/generator), PATH (MANIFOLD, reusing the
       existing generated tube-split pattern), GATE (SHUTOFF VALVE, reusing SWITCH sprites), SINK
       (OXYGEN OUTLET — the same generic "user-named sink" treatment ACTUATOR got, via
       `suggestedName`)
