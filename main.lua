@@ -676,6 +676,59 @@ _BATTERY_TERMINALS = { { x = -0.011, y = -0.476, exitX = 0, exitY = -1 } }
 _OXYGEN_CYLINDER_SPRITE_PATH = "Sprites/element_oxygenCylinder.png"
 _OXYGEN_CYLINDER_TERMINALS = { { x = 0.255, y = -0.346, exitX = 1, exitY = 0 } }
 
+-- FIRE BOTTLE: a sphere of agent, its one port the discharge neck at the bottom.
+-- Its charge is e.fillPercent (nil is full), the level its fluid is drawn at;
+-- its pressure falls with it. Once something lets the agent out it all goes in
+-- DISCHARGE_SECONDS (see _fireBottle.tick), and stays out until recharged.
+_fireBottle = {
+    BODY = "Sprites/element_fireBottle.png",
+    FLOW = "Sprites/element_fireBottleFlow.png",
+    TERMINALS = { { x = 0, y = 0.5, exitX = 0, exitY = 1 } },
+    DISCHARGE_SECONDS = 2,
+}
+gdsGui_schematic_setControlFluidSprite(_fireBottle.BODY, _fireBottle.FLOW)
+gdsGui_schematic_setFluidLevelRange(_fireBottle.BODY, 199 / 1080, 781 / 1080)
+
+-- Any source's pressure right now: what was entered for it, less what a fire
+-- bottle has let out.
+function _fireBottle.psi(source)
+    local full = tonumber(source.voltage)
+    if source.spritePath ~= _fireBottle.BODY or not full or not source.fillPercent then return source.voltage end
+    return math.floor(full * source.fillPercent / 100 + 0.5)
+end
+
+-- {bottle id -> true} for every bottle whose agent has a way out: a nozzle it
+-- reaches, or a duct's open end. A gauge or a thermal disc on its line lets
+-- nothing out. attribution: {node id -> set of the sources reaching it}.
+function _fireBottle.findVenting(canvas, attribution)
+    local venting = {}
+    local function letsOut(nodeId)
+        for sourceId in pairs(attribution[nodeId] or {}) do venting[sourceId] = true end
+    end
+    for _, e in ipairs(canvas.elements) do
+        if e.componentType == "sink" and e.spritePath ~= _pressureGauge.BODY
+           and not tostring(e.id):find("^THERMAL DISCHARGE INDICATOR_%d+$") then letsOut(e.id) end
+    end
+    for _, w in ipairs(canvas.wires) do
+        if w.leaking then letsOut(w.pumpedDirection == "forward" and w.toElementId or w.fromElementId) end
+    end
+    return venting
+end
+
+-- Lets dt seconds of agent out of every venting bottle. Returns whether any
+-- charge changed, and whether one just ran out.
+function _fireBottle.discharge(elements, venting, dt)
+    local changed, emptied = false, false
+    for _, e in ipairs(elements) do
+        local charge = e.fillPercent or 100
+        if e.spritePath == _fireBottle.BODY and venting[e.id] and charge > 0 then
+            e.fillPercent = math.max(0, charge - 100 * dt / _fireBottle.DISCHARGE_SECONDS)
+            changed, emptied = true, emptied or e.fillPercent == 0
+        end
+    end
+    return changed, emptied
+end
+
 -- HYDRAULIC's ACTUATOR: the same barrel twice, rod in and rod out, so swapping
 -- them only moves the piston. Its one port is the barrel's left end, the side
 -- that pushes the rod out. A global table: this file is at the 200-local ceiling.
@@ -1476,8 +1529,9 @@ local SCHEMATIC_CATALOG = {
         -- already comes from the placement grid's own source TYPE/VALUE row
         -- (same reasoning BATTERY's own comment, above in the ELECTRICAL
         -- catalog, gives for VOLTAGE).
-        { label = "FIRE BOTTLE", abbrev = "FPBT", kind = "element", shapeType = "circle",
-          gridW = 3, gridH = 3, componentType = "source" },
+        { label = "FIRE BOTTLE", abbrev = "FPBT", kind = "element", shapeType = "rect",
+          spritePath = _fireBottle.BODY, terminals = _fireBottle.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "source" },
         -- The squib-operated discharge valve itself, same single-item
         -- pattern as every other system's own SHUTOFF VALVE/BLEED VALVE --
         -- ARMED/FIRED in place of CLOSED/OPEN since this valve is a one-shot
@@ -1982,7 +2036,7 @@ _DEMO_CIRCUITS = {
     ["FUEL"]                    = { source = "FUEL TANK", gate = "FUEL SHUTOFF VALVE", sink = "ENGINE" },
     ["PNEUMATICS"]              = { source = "BLEED AIR SOURCE", gate = "BLEED VALVE", sink = "BLEED AIR OUTLET", supply = 45 },
     ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45 },
-    ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600 },
+    ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600 },
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", sink = "ENGINE" },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
@@ -1994,7 +2048,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 11
+_DEMO_AIRCRAFT_REVISION = 12
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2088,12 +2142,13 @@ function _buildDemoCatalogSystem(catalogEntry)
 
     -- Grid units (2 pixels each) around the gate's center, with GAP units of
     -- pipe on each side of it. A port on an item's side is lined up with the
-    -- gate so its pipe runs straight; one on top (BATTERY) sits below it.
+    -- gate so its pipe runs straight; one on top (BATTERY) sits below it, and one
+    -- at the bottom (FIRE BOTTLE) above.
     local GAP, gateHalf = 4, gate.gridSize / 2
     local function offsetY(item)
         local port = item.terminals and item.terminals[1]
         if not port then return 0 end
-        if port.exitY ~= 0 then return 3 - port.y * item.gridH end
+        if port.exitY ~= 0 then return -3 * port.exitY - port.y * item.gridH end
         return -port.y * item.gridH
     end
     local BRANCH_SPACING = 7 -- a 4-tall mask, its two-line label, and some air
@@ -3270,6 +3325,21 @@ function _convertLegacySchematicSystem(sys, report)
             end
             bump("updated pressure regulator(s) to regulator artwork")
         end
+        -- Fire bottles saved while they were a 3 x 3 circle, told apart the
+        -- same way: now 4 x 4 about the same center.
+        if sys.systemType == "FIRE PROTECTION" and e.shapeType == "circle" and not e.spritePath
+           and tostring(e.id):find("^FIRE BOTTLE_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _fireBottle.BODY
+            e.terminals = copyPorts(_fireBottle.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                local w, h = e.w * 4 / 3, e.h * 4 / 3
+                e.x = math.max(0, math.min(1 - w, e.x - (w - e.w) / 2))
+                e.y = math.max(0, math.min(1 - h, e.y - (h - e.h) / 2))
+                e.w, e.h = w, h
+            end
+            bump("updated fire bottle(s) to fire bottle artwork")
+        end
         -- Relief valves saved while they were a 2 x 2 circle, told apart the
         -- same way: now 4 x 4 about the same center, at the default pressure.
         if (sys.systemType == "OXYGEN" or sys.systemType == "FUEL") and e.shapeType == "circle"
@@ -4383,7 +4453,7 @@ local function _solveCurrentSchematic()
     gateStates = _relays.addStates(canvas, graph, gateStates, sourceStates, _relays.deducedBySignature[signature])
     local pressureLimits = _relief.settle(canvas.elements, graph, sourceStates, gateStates,
         _regulator.apply(canvas.elements, graph),
-        function(id) local source = _findSourceEntity(canvas, id); return source and source.voltage end)
+        function(id) local source = _findSourceEntity(canvas, id); return source and _fireBottle.psi(source) end)
 
     -- A "gate"-role node the user operates directly (gateStates already
     -- has an entry for it, via _currentGateStates) is ALWAYS passed to
@@ -4515,7 +4585,7 @@ local function _solveCurrentSchematic()
         local best
         for id in pairs(ids) do
             local entity = _findSourceEntity(canvas, id)
-            local psi = entity and tonumber(entity.voltage)
+            local psi = entity and tonumber(_fireBottle.psi(entity))
             local limits = canvas._sourceLimits and canvas._sourceLimits[nodeId]
             if psi and limits then psi = math.min(psi, limits[id] or psi) end
             if psi and (not best or psi > best) then best = psi end
@@ -4567,6 +4637,7 @@ local function _solveCurrentSchematic()
             end
         end
     end
+    canvas._ventingBottles = isDuct and _fireBottle.findVenting(canvas, attribution) or nil
     return result
 end
 
@@ -9724,6 +9795,50 @@ function _fluidTick(dt)
     end
 end
 
+-- Empties the open system's venting fire bottles, while it's being operated
+-- rather than edited.
+function _fireBottle.tick(dt)
+    local canvas = _findSchematicCanvas()
+    local pageName = gdsGui_page_currentName()
+    if not canvas or not canvas._ventingBottles or canvas.mode ~= "control"
+       or (pageName ~= "SystemSchematic" and pageName ~= "SchematicFullScreen") then
+        return
+    end
+    local changed, emptied = _fireBottle.discharge(canvas.elements, canvas._ventingBottles, math.min(dt, 0.25))
+    if not changed then return end
+    if emptied then _applySolvedColorsToCurrentCombination() end
+    if canvas.menu and _fireBottle.refreshRows then _fireBottle.refreshRows() end
+    _requestSchematicSave()
+end
+
+-- A bottle's control-mode pop-up: its charge, and a button to fill it again,
+-- which does nothing while the agent would only run straight back out.
+function _fireBottle.controlRows(canvas, entity)
+    local chargeRow = { key = "elementControlCharge", label = "CHARGE", target = "derived", value = "" }
+    local function show(note)
+        chargeRow.value = note or string.format("%.0f%%  %s%s", entity.fillPercent or 100,
+            tostring(_fireBottle.psi(entity) or 0), _currentMedium().magnitudeUnit or "PSI")
+    end
+    _fireBottle.refreshRows = show
+    local rechargeRow = { key = "elementControlRecharge", label = "", target = "derived", value = "",
+        choices = { "RECHARGE" }, buttonColors = { { 0.15, 0.7, 0.3, 1 } } }
+    rechargeRow.onChange = function()
+        rechargeRow.value = ""
+        local before = entity.fillPercent
+        entity.fillPercent = 100
+        _applySolvedColorsToCurrentCombination() -- also finds whether it has a way out
+        local isVenting = canvas._ventingBottles and canvas._ventingBottles[entity.id]
+        if isVenting then
+            entity.fillPercent = before
+            _applySolvedColorsToCurrentCombination()
+        end
+        show(isVenting and "RE-ARM FIRST" or nil)
+        _requestSchematicSave()
+    end
+    show()
+    return { chargeRow, rechargeRow }
+end
+
 function love.update(dt)
     -- IMPORT's native document picker (schematicHomeImportPressed) is
     -- asynchronous -- the user picks a file on their own schedule, in a
@@ -9772,6 +9887,7 @@ function love.update(dt)
         end
     end
     _fluidTick(dt)
+    _fireBottle.tick(dt)
     -- Catches up any schematic save _requestSchematicSave() deferred (see its
     -- own comment) once the throttle window elapses, even if no further edit
     -- comes along to trigger the write itself.
@@ -12198,7 +12314,7 @@ function schematicElementSensedVoltage(canvasName, elementId)
     for _, entities in ipairs({ canvas.elements, canvas.controls }) do
         for _, source in ipairs(entities) do
             local color = source.componentType == "source" and source.voltage and _colorForSource(canvas, source)
-            local value = source.voltage
+            local value = _fireBottle.psi(source)
             if color and limits then value = limits[source.id] and math.min(value, limits[source.id]) end
             if color and value and (not highest or value > highest) then
                 for _, c in ipairs(shown) do
@@ -12323,6 +12439,7 @@ function schematicElementStatusText(canvasName, elementId)
         return (voltage and (voltage .. "  ") or "") .. _busLoadText(entity)
     end
     if entity and entity.spritePath == _pressureGauge.BODY then return nil end -- it's on the screen
+    if entity and entity.spritePath == _fireBottle.BODY and entity.fillPercent == 0 then return "EMPTY" end
     if entity and entity.spritePath == _regulator.BODY then
         local set = _regulator.setPsi(entity)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
@@ -12453,7 +12570,7 @@ end
 
 -- gdsGui_schematic_openElementControlRows' own callback (registered once
 -- in love.load() via gdsGui_schematic_setElementControlRowsCallback): a
--- fluid tank's or a pressure regulator's control-mode quick view -- nil for anything else, so
+-- fluid tank's, pressure regulator's or fire bottle's control-mode quick view -- nil for anything else, so
 -- tapping a plain valve/manifold/check-valve in control mode still does
 -- nothing, same as today. Unlike _tankRows' own LEVEL/QUANTITY rows
 -- (design mode's PROPERTIES menu, only actually applied if/when SAVE is
@@ -12483,6 +12600,7 @@ function _elementControlRows(canvasName, elementId)
         showOutlet()
         return { setRow, outletRow }
     end
+    if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     local capacity = tonumber(entity.tankMaxCapacity)
     if not capacity or capacity <= 0 then return nil end
@@ -14908,7 +15026,8 @@ function demoAircraftCircuitsTest()
     if #_verifyAndRepairSchematicStore({ aircraft = { aircraft } }).conversions ~= 0 then return -2 end
     for i, sys in ipairs(aircraft.systems) do
         local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
-        local numElements = branches and 6 + #branches or 2
+        local hasGauge = _DEMO_CIRCUITS[sys.systemType].gauge ~= nil
+        local numElements = branches and 6 + #branches or hasGauge and 3 or 2
         if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
         local source, gate = sys.elements[1], sys.controls[1]
         local types, sinks = { [gate.id] = gate.componentType }, {}
@@ -14917,7 +15036,7 @@ function demoAircraftCircuitsTest()
             if e.spritePath == _pressureGauge.BODY then gauge = gauge or e
             elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
-        if not source.voltage or not source.poweredColor or (branches and not gauge) then return -150 - i end
+        if not source.voltage or not source.poweredColor or hasGauge ~= (gauge ~= nil) then return -150 - i end
         if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches + 1 or 1) then return -200 - i end
         local positions = {}
         positions[gate.id] = { x = gate.x, y = gate.y }
@@ -14928,7 +15047,7 @@ function demoAircraftCircuitsTest()
             local gates = { [gate.id] = _isActivePosition(gate) and "closed" or "open" }
             local states = ModelSolver.solve(graph, { [source.id] = true }, gates)
             local limits = _regulator.apply(sys.elements, graph)
-            if (limits ~= nil) ~= (gauge ~= nil) then return -260 - i end
+            if (limits ~= nil) ~= (branches ~= nil) then return -260 - i end
             local left = limits and ModelSolver.solveSourceLimits(graph, { [source.id] = true }, gates, limits)
             if left and left[gauge.id][source.id] ~= math.huge then return -270 - i end
             for _, sink in ipairs(left and detent == 1 and sinks or {}) do
@@ -15070,6 +15189,43 @@ function schematicPressureRegulatorTest()
     if math.abs(old.w - 0.08) > 1e-9 or math.abs(old.h - 0.04) > 1e-9 or _regulator.setPsi(old) ~= 70 then return -8 end
     for _, path in ipairs({ _regulator.BODY, _regulator.FLOW, _regulator.CLOSED_FLOW }) do
         if not love.filesystem.getInfo(path) then return -9 end
+    end
+    return 1
+end
+
+-- A fire bottle keeps its charge until its agent reaches a nozzle or an open
+-- duct end, not just a gauge or thermal disc; then it all goes in 2 seconds, its
+-- pressure with it. One saved as a circle converts once.
+function schematicFireBottleTest()
+    local function bottle(id, percent)
+        return { id = id, spritePath = _fireBottle.BODY, componentType = "source", voltage = "600", fillPercent = percent }
+    end
+    local a, b = bottle("A"), bottle("B")
+    local canvas = { wires = { { fromElementId = "A", toElementId = "M", pumpedDirection = "forward" } }, elements = { a, b,
+        { id = "G", componentType = "sink", spritePath = _pressureGauge.BODY },
+        { id = "THERMAL DISCHARGE INDICATOR_1", componentType = "sink" }, { id = "N", componentType = "sink" } } }
+    local reach = { G = { A = true }, ["THERMAL DISCHARGE INDICATOR_1"] = { A = true }, M = { A = true }, N = { B = true } }
+    local venting = _fireBottle.findVenting(canvas, reach)
+    if venting.A or not venting.B then return -1 end
+    canvas.wires[1].leaking = true
+    if not _fireBottle.findVenting(canvas, reach).A then return -2 end
+    if _fireBottle.psi(b) ~= "600" then return -3 end
+    local changed, emptied = _fireBottle.discharge(canvas.elements, venting, 0.5)
+    if not changed or emptied or b.fillPercent ~= 75 or _fireBottle.psi(b) ~= 450 or a.fillPercent then return -4 end
+    changed, emptied = _fireBottle.discharge(canvas.elements, venting, 5)
+    if not changed or not emptied or b.fillPercent ~= 0 or _fireBottle.psi(b) ~= 0 then return -5 end
+    if _fireBottle.discharge(canvas.elements, venting, 1) then return -6 end
+    if _fireBottle.psi({ voltage = 28, fillPercent = 50 }) ~= 28 then return -7 end -- a tank keeps its pressure
+
+    local item = _demoCatalogItem("FIRE PROTECTION", "FIRE BOTTLE")
+    if not item or item.spritePath ~= _fireBottle.BODY then return -8 end
+    local old = { id = "FIRE BOTTLE_1", shapeType = "circle", componentType = "source", x = 0.2, y = 0.4, w = 0.06, h = 0.03 }
+    local sys = { systemType = "FIRE PROTECTION", wires = {}, controls = {}, elements = { old } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if old.spritePath ~= _fireBottle.BODY or old.shapeType ~= "rect" or #old.terminals ~= 1 then return -9 end
+    if math.abs(old.w - 0.08) > 1e-9 or math.abs(old.h - 0.04) > 1e-9 or math.abs(old.x - 0.19) > 1e-9 then return -10 end
+    for _, path in ipairs({ _fireBottle.BODY, _fireBottle.FLOW }) do
+        if not love.filesystem.getInfo(path) then return -11 end
     end
     return 1
 end
@@ -16954,6 +17110,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicOxygenMask_artAndFlow",
         ["funcName"]={"schematicOxygenMaskTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicFireBottle_emptiesWhenFired",
+        ["funcName"]={"schematicFireBottleTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

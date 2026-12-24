@@ -3050,6 +3050,25 @@ function gdsGui_schematic_setControlFluidSprite(bodySpritePath, fluidSpritePath,
     for _, path in ipairs({ ... }) do _pipes.neutralControlSprites[path] = true end
 end
 
+-- Makes the fluid of a body sprite given to setControlFluidSprite above stand at
+-- its element's fillPercent (nil reads as full) instead of always filling it.
+-- top, bottom: where full and empty are, as fractions of the sprite's height;
+-- anything below bottom stays filled until it's empty. The level turns with the
+-- element, so it always falls toward the sprite's bottom.
+_pipes.fluidLevels = {}
+function gdsGui_schematic_setFluidLevelRange(bodySpritePath, top, bottom)
+    _pipes.fluidLevels[bodySpritePath] = { top = top, bottom = bottom }
+end
+
+-- How much of e's fluid sprite to leave out from its top: 0 for one with no
+-- level or a full one, 1 when empty.
+function _pipes.fluidTopCut(e)
+    local range, percent = _pipes.fluidLevels[e.spritePath or ""], e.fillPercent or 100
+    if not range or percent >= 100 then return 0 end
+    if percent <= 0 then return 1 end
+    return range.bottom - (range.bottom - range.top) * percent / 100
+end
+
 -- Pairs an element's body sprite (one given to setControlFluidSprite above)
 -- with a sprite drawn OVER it in its own colors, untinted — for a marking that
 -- must keep them whatever the flow or theme, e.g. a medical cross.
@@ -6867,17 +6886,29 @@ end
 -- box's own center — same cardinal-orientation convention as
 -- _drawDiodeSymbol, just generalized to any image instead of hand-drawn
 -- line art.
-local function _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, rotationDeg)
+-- topCut (optional): the fraction of the sprite left out from its own top edge.
+local function _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, rotationDeg, topCut)
     local image = _loadElementSprite(path)
     local iw, ih = image:getDimensions()
+    local cut = topCut or 0
+    if cut > 0 then
+        _pipes.cutQuad = _pipes.cutQuad or love.graphics.newQuad(0, 0, 1, 1, 1, 1)
+        _pipes.cutQuad:setViewport(0, cut * ih, iw, (1 - cut) * ih, iw, ih)
+    end
     local scaleX, scaleY = ew / iw, eh / ih
     love.graphics.setColor(r, g, b, a)
     if rotationDeg and rotationDeg ~= 0 then
         love.graphics.push()
         love.graphics.translate(ex + ew / 2, ey + eh / 2)
         love.graphics.rotate(math.rad(rotationDeg))
-        love.graphics.draw(image, -ew / 2, -eh / 2, 0, scaleX, scaleY)
+        if cut > 0 then
+            love.graphics.draw(image, _pipes.cutQuad, -ew / 2, -eh / 2 + cut * eh, 0, scaleX, scaleY)
+        else
+            love.graphics.draw(image, -ew / 2, -eh / 2, 0, scaleX, scaleY)
+        end
         love.graphics.pop()
+    elseif cut > 0 then
+        love.graphics.draw(image, _pipes.cutQuad, ex, ey + cut * eh, 0, scaleX, scaleY)
     else
         love.graphics.draw(image, ex, ey, 0, scaleX, scaleY)
     end
@@ -7229,9 +7260,10 @@ end
 function _pipes.drawFluidUnder(canvas, kind, entity, spritePath, x, y, w, h, signature)
     local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
     fluidPath = fluidPath and entity.fluidSpritePath or fluidPath
-    if not fluidPath or entity.fluidHidden then return end
+    local topCut = _pipes.fluidTopCut(entity)
+    if not fluidPath or entity.fluidHidden or topCut >= 1 then return end
     local function drawFluid(fr, fg, fb, fa)
-        _drawElementSprite(fluidPath, x, y, w, h, fr, fg, fb, fa, entity.rotation)
+        _drawElementSprite(fluidPath, x, y, w, h, fr, fg, fb, fa, entity.rotation, topCut)
     end
     local pickWire, pickSeq, pr, pg, pb, pa
     for _, wire in ipairs(canvas.wires) do
@@ -7271,14 +7303,15 @@ local function _drawElement(canvas, e, signature)
         love.graphics.setColor(r, g, b, a)
         if e.spritePath and _pipes.neutralControlSprites[e.spritePath] then
             -- Pipe-wall gray whatever the flow; only the fluid inside glows.
-            local path = e.spritePath
+            local path, topCut = e.spritePath, nil
             if isHalo then
-                path = not e.fluidHidden and (e.fluidSpritePath or _pipes.controlFluidSprites[path]) or nil
+                topCut = _pipes.fluidTopCut(e)
+                path = not e.fluidHidden and topCut < 1 and (e.fluidSpritePath or _pipes.controlFluidSprites[path]) or nil
             else
                 local gray = _pipes.wallGray()
                 r, g, b = gray, gray, gray
             end
-            if path then _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, e.rotation) end
+            if path then _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, e.rotation, topCut) end
             local colorPath = not isHalo and _pipes.trueColorSprites[e.spritePath]
             if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)
@@ -7337,7 +7370,7 @@ local function _drawElement(canvas, e, signature)
     -- Always top-of-tank-to-bottom oriented, regardless of port location or
     -- count -- see _shapePoly.drawLevel's own wavy top surface for the
     -- fluid-movement cue instead of a port-draining animation.
-    if e.fillPercent then
+    if e.fillPercent and not _pipes.fluidLevels[e.spritePath or ""] then
         local drawWhole = drawShapeWithColor
         drawShapeWithColor = function(r, g, b, a, isHalo)
             if isHalo then return drawWhole(r, g, b, a, true) end
