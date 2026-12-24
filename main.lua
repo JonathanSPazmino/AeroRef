@@ -939,6 +939,16 @@ function _relief.sealShut(elements, graph)
     end
 end
 
+-- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
+-- sprays, in the feeding duct's color, only while agent reaches it.
+_dischargeNozzle = {
+    BODY = "Sprites/element_dischargeNozzle.png",
+    FLOW = "Sprites/element_dischargeNozzleFlow.png",
+    TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_dischargeNozzle.BODY, _dischargeNozzle.FLOW)
+_airOutlet.flowBodies[_dischargeNozzle.BODY] = true
+
 -- What a gauge's screen says for a sensed value like "1850PSI", and whether
 -- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
 function _pressureGauge.reading(sensed)
@@ -1565,8 +1575,9 @@ local SCHEMATIC_CATALOG = {
         -- gdsGui_schematic_armElementPlacement's own comment) -- overwrite
         -- "USER#" with whatever this one actually is, leaving "_NOZ" in
         -- place. No defaultProperties, same as BLEED AIR OUTLET.
-        { label = "DISCHARGE NOZZLE", abbrev = "FPNZ", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_NOZ" },
+        { label = "DISCHARGE NOZZLE", abbrev = "FPNZ", kind = "element", shapeType = "rect",
+          spritePath = _dischargeNozzle.BODY, terminals = _dischargeNozzle.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink", suggestedName = "USER#_NOZ" },
         -- The bottle's own thermal-relief blowout disc -- vents on its own
         -- if the bottle overheats, same "just the vented end itself" role
         -- FUEL's own RELIEF VALVE and PRESSURIZATION's own SAFETY VALVE play
@@ -2048,7 +2059,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 12
+_DEMO_AIRCRAFT_REVISION = 13
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3339,6 +3350,20 @@ function _convertLegacySchematicSystem(sys, report)
                 e.w, e.h = w, h
             end
             bump("updated fire bottle(s) to fire bottle artwork")
+        end
+        -- Discharge nozzles saved while they were a 2 x 2 circle, told apart
+        -- the same way: now 4 x 4 about the same center.
+        if sys.systemType == "FIRE PROTECTION" and e.shapeType == "circle" and not e.spritePath
+           and tostring(e.id):find("^DISCHARGE NOZZLE_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _dischargeNozzle.BODY
+            e.terminals = copyPorts(_dischargeNozzle.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                e.x = math.max(0, math.min(1 - e.w * 2, e.x - e.w / 2))
+                e.y = math.max(0, math.min(1 - e.h * 2, e.y - e.h / 2))
+                e.w, e.h = e.w * 2, e.h * 2
+            end
+            bump("updated discharge nozzle(s) to nozzle artwork")
         end
         -- Relief valves saved while they were a 2 x 2 circle, told apart the
         -- same way: now 4 x 4 about the same center, at the default pressure.
@@ -15230,6 +15255,31 @@ function schematicFireBottleTest()
     return 1
 end
 
+-- A discharge nozzle saved as a circle converts once, about the same center,
+-- leaving the thermal disc alone, and sprays only while a source reaches it.
+function schematicDischargeNozzleTest()
+    local item = _demoCatalogItem("FIRE PROTECTION", "DISCHARGE NOZZLE")
+    if not item or item.spritePath ~= _dischargeNozzle.BODY then return -1 end
+    local function circle(id)
+        return { id = id, shapeType = "circle", componentType = "sink", x = 0.2, y = 0.4, w = 0.04, h = 0.02 }
+    end
+    local nozzle, disc = circle("DISCHARGE NOZZLE_1"), circle("THERMAL DISCHARGE INDICATOR_1")
+    local sys = { systemType = "FIRE PROTECTION", wires = {}, controls = {}, elements = { nozzle, disc } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if nozzle.spritePath ~= _dischargeNozzle.BODY or nozzle.shapeType ~= "rect" or #nozzle.terminals ~= 1 then return -2 end
+    if math.abs(nozzle.w - 0.08) > 1e-9 or math.abs(nozzle.h - 0.04) > 1e-9
+       or math.abs(nozzle.x - 0.18) > 1e-9 or math.abs(nozzle.y - 0.39) > 1e-9 then return -3 end
+    if disc.spritePath then return -4 end
+    _airOutlet.updateFlow({ elements = { nozzle } }, { [nozzle.id] = { B = true } })
+    if nozzle.fluidHidden then return -5 end
+    _airOutlet.updateFlow({ elements = { nozzle } }, {})
+    if not nozzle.fluidHidden then return -6 end
+    for _, path in ipairs({ _dischargeNozzle.BODY, _dischargeNozzle.FLOW }) do
+        if not love.filesystem.getInfo(path) then return -7 end
+    end
+    return 1
+end
+
 -- A relief valve opens only above its set pressure and then holds its stretch
 -- of line there: back to the regulator feeding it, not past that, nor past a
 -- shut valve. The lower of two opens and keeps the higher shut. One saved as a
@@ -17115,6 +17165,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicFireBottle_emptiesWhenFired",
         ["funcName"]={"schematicFireBottleTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicDischargeNozzle_spraysOnlyWhenFed",
+        ["funcName"]={"schematicDischargeNozzleTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
