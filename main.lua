@@ -812,6 +812,80 @@ function _regulator.apply(elements, graph)
     return limits
 end
 
+-- RELIEF VALVE: a spring-loaded valve on a branch, its port at the bottom and
+-- its vent on the right. It opens by itself while more than e.reliefPsi reaches
+-- it, holding its stretch of line at that pressure by venting the rest (see
+-- ModelSolver.pressureZone), and shuts again when the supply falls back. Which
+-- sprite it shows is its state.
+_relief = {
+    BODY = "Sprites/element_reliefValve.png",
+    FLOW = "Sprites/element_reliefValveFlow.png",
+    OPEN_BODY = "Sprites/element_reliefValveOpen.png",
+    OPEN_FLOW = "Sprites/element_reliefValveOpenFlow.png",
+    TERMINALS = { { x = 0, y = 0.5, exitX = 0, exitY = 1 } },
+    DEFAULT_PSI = 90,
+}
+gdsGui_schematic_setControlFluidSprite(_relief.BODY, _relief.FLOW)
+gdsGui_schematic_setControlFluidSprite(_relief.OPEN_BODY, _relief.OPEN_FLOW)
+_airOutlet.flowBodies[_relief.BODY] = true
+_airOutlet.flowBodies[_relief.OPEN_BODY] = true
+
+function _relief.isRelief(e)
+    return e.spritePath == _relief.BODY or e.spritePath == _relief.OPEN_BODY
+end
+
+function _relief.psi(e)
+    local psi = tonumber(e.reliefPsi)
+    return psi and psi > 0 and psi or _relief.DEFAULT_PSI
+end
+
+-- The placement grid's and PROPERTIES menu's row for its opening pressure.
+function _relief.psiRow(e)
+    return { key = "reliefPsi", label = "OPENS AT PSI", target = "field", numeric = true, numericOnly = true,
+        value = string.format("%.12g", _relief.psi(e or {})) }
+end
+
+-- Opens or shuts every relief valve for the pressure reaching it. limits: what
+-- _regulator.apply returned; the same with each open valve's stretch of line
+-- held to its pressure comes back, nil if there's neither kind. The lowest set
+-- goes first, since its opening can keep a higher one shut. voltageOf(id): a
+-- source's own pressure.
+function _relief.settle(elements, graph, sourceStates, gateStates, limits, voltageOf)
+    local valves, regulators = {}, limits or {}
+    for _, e in ipairs(elements) do
+        if _relief.isRelief(e) and graph.nodes[e.id] then table.insert(valves, e) end
+    end
+    if #valves == 0 then return limits end
+    table.sort(valves, function(a, b)
+        if _relief.psi(a) ~= _relief.psi(b) then return _relief.psi(a) < _relief.psi(b) end
+        return a.id < b.id
+    end)
+    local held = {}
+    for id, limit in pairs(regulators) do held[id] = limit end
+    for _, e in ipairs(valves) do
+        local set, isOpen = _relief.psi(e), false
+        for id, limit in pairs(ModelSolver.solveSourceLimits(graph, sourceStates, gateStates, held)[e.id] or {}) do
+            local psi = tonumber(voltageOf(id))
+            if psi and math.min(psi, limit) > set then isOpen = true end
+        end
+        e.spritePath = isOpen and _relief.OPEN_BODY or _relief.BODY
+        if isOpen then
+            for id in pairs(ModelSolver.pressureZone(graph, e.id, gateStates, regulators)) do
+                held[id] = math.min(held[id] or math.huge, set)
+            end
+        end
+    end
+    return held
+end
+
+-- A shut relief valve takes no liquid: for model/fluid.lua, which would drain
+-- into any "sink".
+function _relief.sealShut(elements, graph)
+    for _, e in ipairs(elements) do
+        if e.spritePath == _relief.BODY and graph.nodes[e.id] then graph.nodes[e.id].role = "gate" end
+    end
+end
+
 -- What a gauge's screen says for a sensed value like "1850PSI", and whether
 -- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
 function _pressureGauge.reading(sensed)
@@ -952,11 +1026,10 @@ local SCHEMATIC_CATALOG = {
         -- VALVE and PRESSURIZATION's own SAFETY VALVE play one system over
         -- (see either entry's own comment) -- componentType "sink", not
         -- "gate": it isn't pilot-operated, so there's no switch position to
-        -- give it. NOT wired into any pressure-threshold model yet, same
-        -- deliberate scope limit those entries' own comments already
-        -- explain -- this is just the element.
-        { label = "RELIEF VALVE", abbrev = "ORLV", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink" },
+        -- give it; it opens by itself (see _relief).
+        { label = "RELIEF VALVE", abbrev = "ORLV", kind = "element", shapeType = "rect",
+          spritePath = _relief.BODY, terminals = _relief.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
         -- Non-user-operated, one-way flow -- same role/geometry-derived
         -- conduction direction as every other system's own CHECK VALVE above
         -- (see HYDRAULIC's own entry for the full comment), e.g. isolating a
@@ -1225,20 +1298,13 @@ local SCHEMATIC_CATALOG = {
         -- — a valve that'd otherwise read as one-way, but there's no
         -- "atmosphere" node on its other side to be directional BETWEEN):
         -- it's the vented end itself, same role ENGINE plays for FUEL FLOW.
-        -- shapeType "circle" reuses RESERVOIR's own plain-sink look (one
-        -- system over, in HYDRAULIC) rather than inventing new art for a
-        -- small fitting; gridW/gridH smaller than RESERVOIR's own so it
-        -- reads as a fitting, not a second tank.
         --
-        -- NOT wired into any pressure model yet — model/fluid.lua has no
-        -- tank pressure concept at all today, gravity flow there is a flat
-        -- yes/no on a wire's own gravityDirection, not pressure-gated. This
-        -- is deliberately just the element: a tank's own negative-pressure
-        -- buildup (and this valve relieving it) is a separate, not-yet-built
-        -- feature, whenever it lands it'll query the graph for exactly this
-        -- — a FUEL TANK with no wire to a "sink"-role RELIEF VALVE on it.
-        { label = "RELIEF VALVE", abbrev = "RLFV", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink" },
+        -- Opens by itself on the pressure of the tanks and pumps reaching it,
+        -- and takes fuel only while open (see _relief). A tank's own
+        -- negative-pressure buildup is a separate, not-yet-built feature.
+        { label = "RELIEF VALVE", abbrev = "RLFV", kind = "element", shapeType = "rect",
+          spritePath = _relief.BODY, terminals = _relief.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
         -- Boost pump: mirrors HYDRAULIC's own PUMP control above (and
         -- ELECTRICAL's GENERATOR) — a pilot-switchable source, not the
         -- always-present FUEL TANK itself.
@@ -1902,13 +1968,13 @@ end
 -- fed by engine bleed air rather than a source of their own. ELECTRICAL's sink
 -- is a BUS carrying a load, since its loads only exist on a bus. OXYGEN has a
 -- gauge in line before its gate, and after it a regulator, a second
--- gauge and a manifold feeding one sink per branch instead. positions:
+-- gauge with a relief valve on it, and a manifold feeding one sink per branch instead. positions:
 -- only where the catalog's own order doesn't match the switch art's
 -- open-then-closed order. A global, like the functions below: this file is at
 -- Lua's 200-local ceiling.
 _DEMO_CIRCUITS = {
     ["OXYGEN"]                  = { source = "OXYGEN TANK", gauge = "PRESSURE GAUGE", gate = "SHUTOFF VALVE", supply = 1850,
-                                    regulator = "PRESSURE REGULATOR", regulatorSetPsi = 70, manifold = "MANIFOLD",
+                                    regulator = "PRESSURE REGULATOR", regulatorSetPsi = 70, relief = "RELIEF VALVE", manifold = "MANIFOLD",
                                     branches = { "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" } },
     ["ELECTRICAL"]              = { source = "BATTERY", gate = "SWITCH", sink = "BUS", supply = 28,
                                     loads = { { name = "LIGHT", amps = 5 } } },
@@ -1928,7 +1994,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 10
+_DEMO_AIRCRAFT_REVISION = 11
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2086,6 +2152,12 @@ function _buildDemoCatalogSystem(catalogEntry)
                 local g = addElement(gauge, left + gauge.gridW / 2)
                 left = left + gaugeW
                 table.insert(links, { reg.id, g.id, 2 })
+                local relief = circuit.relief and _demoCatalogItem(systemType, circuit.relief)
+                if relief then -- straight up from the gauge
+                    local r = addElement(relief, left - gaugeW + gauge.gridW / 2, nil,
+                        -(gauge.gridH + relief.gridH) / 2 - GAP - offsetY(relief))
+                    table.insert(links, { g.id, r.id, nil, 1 })
+                end
                 feedId, feedPort = g.id, nil
             end
         end
@@ -3198,6 +3270,20 @@ function _convertLegacySchematicSystem(sys, report)
             end
             bump("updated pressure regulator(s) to regulator artwork")
         end
+        -- Relief valves saved while they were a 2 x 2 circle, told apart the
+        -- same way: now 4 x 4 about the same center, at the default pressure.
+        if (sys.systemType == "OXYGEN" or sys.systemType == "FUEL") and e.shapeType == "circle"
+           and not e.spritePath and tostring(e.id):find("^RELIEF VALVE_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _relief.BODY
+            e.terminals = copyPorts(_relief.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                e.x = math.max(0, math.min(1 - e.w * 2, e.x - e.w / 2))
+                e.y = math.max(0, math.min(1 - e.h * 2, e.y - e.h / 2))
+                e.w, e.h = e.w * 2, e.h * 2
+            end
+            bump("updated relief valve(s) to relief valve artwork")
+        end
         -- A MANIFOLD/FUEL MANIFOLD not yet on the current generated design
         -- (no sprite, and MANIFOLD is the only componentType "path" rect
         -- element either system ever had — BUS's own "path" rect always has
@@ -4270,6 +4356,7 @@ local function _solveCurrentSchematic()
     -- loop.
     local fluidReachable = nil
     if canvas.connectorNoun == "PIPE" then
+        _relief.sealShut(canvas.elements, graph)
         local conducting, stores, offSources, pressures = _fluidFlowInputs(canvas, componentTypes)
         local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores)
         fluidReachable = {}
@@ -4294,7 +4381,9 @@ local function _solveCurrentSchematic()
     -- combination's own snapshot paints them, else per their learned logic.
     local signature = gdsGui_schematic_computeSignature(canvas.name)
     gateStates = _relays.addStates(canvas, graph, gateStates, sourceStates, _relays.deducedBySignature[signature])
-    local regulatorLimits = _regulator.apply(canvas.elements, graph)
+    local pressureLimits = _relief.settle(canvas.elements, graph, sourceStates, gateStates,
+        _regulator.apply(canvas.elements, graph),
+        function(id) local source = _findSourceEntity(canvas, id); return source and source.voltage end)
 
     -- A "gate"-role node the user operates directly (gateStates already
     -- has an entry for it, via _currentGateStates) is ALWAYS passed to
@@ -4341,10 +4430,10 @@ local function _solveCurrentSchematic()
     -- this — a node is still simply "powered" or "unpowered" to all of
     -- them, exactly as before per-source colors existed).
     local attribution = ModelSolver.solveSourceAttribution(graph, sourceStates, gateStates)
-    -- Read back by schematicElementSensedVoltage; nil with no regulator, when
-    -- every source reaches everything at its full pressure.
-    canvas._sourceLimits = regulatorLimits
-        and ModelSolver.solveSourceLimits(graph, sourceStates, gateStates, regulatorLimits) or nil
+    -- Read back by schematicElementSensedVoltage; nil with no regulator or relief
+    -- valve, when every source reaches everything at its full pressure.
+    canvas._sourceLimits = pressureLimits
+        and ModelSolver.solveSourceLimits(graph, sourceStates, gateStates, pressureLimits) or nil
 
     -- A node with no settled answer (see oscillatingIds above) is left out
     -- entirely — resolveColor falls through to that entity's own flat
@@ -5945,6 +6034,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.fillPercent = e.fillPercent
             el.regulatorSetPsi = e.regulatorSetPsi
             el.regulatorMaxPsi = e.regulatorMaxPsi
+            el.reliefPsi = e.reliefPsi
             el.relayLogic = _deepCopyTable(e.relayLogic)
         end
     end
@@ -9620,6 +9710,7 @@ function _fluidTick(dt)
         if a and b then pipeUnits[w.id] = (math.abs(a.x - b.x) * canvas.contentW + math.abs(a.y - b.y) * canvas.contentH) / 2 end
     end
     local before = _currentSourceStates(canvas, componentTypes)
+    _relief.sealShut(canvas.elements, graph)
     local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores)
     local changed, stillFeeding = ModelFluid.step(flow, stores, pipeUnits, elapsed)
     canvas._fluidStillFeeding = stillFeeding
@@ -12090,7 +12181,8 @@ end
 -- (flat gray) reads as "no one sensed a magnitude to report," same as the
 -- hook simply returning nothing. A color several sources share reads as the
 -- highest of their voltages, same as _colorForPoweredNode's own pick. Past a
--- pressure regulator each counts for no more than its set pressure, and only
+-- pressure regulator, or on a line an open relief valve is venting, each counts
+-- for no more than its set pressure, and only
 -- the sources that really reach the element count.
 -- Formerly shown appended to the element edit menu's own title
 -- (schematic_gdsGuiLib.lua's canvas.elementMenuTitleSuffix hook); now one of
@@ -12235,6 +12327,7 @@ function schematicElementStatusText(canvasName, elementId)
         local set = _regulator.setPsi(entity)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
     end
+    if entity and entity.spritePath == _relief.OPEN_BODY then return "VENTING" .. (voltage and ("  " .. voltage) or "") end
     return voltage
 end
 
@@ -12443,6 +12536,7 @@ function schematicElementPlacementExtraRows(canvasName, componentType, pending)
         table.insert(rows, _manifoldPortCountRow(nil))
     end
     if pending and pending.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(nil)) end
+    if pending and pending.spritePath == _relief.BODY then table.insert(rows, _relief.psiRow(nil)) end
     return rows
 end
 
@@ -12539,6 +12633,7 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
         for _, r in ipairs(_tankRows(entity)) do table.insert(rows, r) end
     end
     if entity.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(entity)) end
+    if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
     if entity.spritePath == _BUS_SPRITE_PATH then
         -- A CURRENT property hand-added to an older bus: the loads below
         -- replace it, and the library only strips a label it shows as sensed.
@@ -14813,7 +14908,7 @@ function demoAircraftCircuitsTest()
     if #_verifyAndRepairSchematicStore({ aircraft = { aircraft } }).conversions ~= 0 then return -2 end
     for i, sys in ipairs(aircraft.systems) do
         local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
-        local numElements = branches and 5 + #branches or 2
+        local numElements = branches and 6 + #branches or 2
         if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
         local source, gate = sys.elements[1], sys.controls[1]
         local types, sinks = { [gate.id] = gate.componentType }, {}
@@ -14823,7 +14918,7 @@ function demoAircraftCircuitsTest()
             elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
         if not source.voltage or not source.poweredColor or (branches and not gauge) then return -150 - i end
-        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches or 1) then return -200 - i end
+        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches + 1 or 1) then return -200 - i end
         local positions = {}
         positions[gate.id] = { x = gate.x, y = gate.y }
         for _, e in ipairs(sys.elements) do positions[e.id] = { x = e.x, y = e.y } end
@@ -14887,7 +14982,7 @@ function schematicOxygenMaskTest()
     end
     for i, label in ipairs({ "CREW MASK", "PASSENGER MASK", "THERAPEUTIC MASK" }) do
         local id, body = label .. "_1", _oxygenMask.BODY[label]
-        local mask, other = circle(id), circle("RELIEF VALVE_1")
+        local mask, other = circle(id), circle("OXYGEN OUTLET_1")
         local sys = { systemType = "OXYGEN", wires = {}, controls = {}, elements = { mask, other } }
         for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
         if mask.spritePath ~= body or mask.shapeType ~= "rect" then return -10 * i - 1 end
@@ -14975,6 +15070,64 @@ function schematicPressureRegulatorTest()
     if math.abs(old.w - 0.08) > 1e-9 or math.abs(old.h - 0.04) > 1e-9 or _regulator.setPsi(old) ~= 70 then return -8 end
     for _, path in ipairs({ _regulator.BODY, _regulator.FLOW, _regulator.CLOSED_FLOW }) do
         if not love.filesystem.getInfo(path) then return -9 end
+    end
+    return 1
+end
+
+-- A relief valve opens only above its set pressure and then holds its stretch
+-- of line there: back to the regulator feeding it, not past that, nor past a
+-- shut valve. The lower of two opens and keeps the higher shut. One saved as a
+-- circle converts once.
+function schematicReliefValveTest()
+    local function run(tankPsi, regSet, reliefA, reliefB, gateState)
+        local a = { id = "A", spritePath = _relief.BODY, terminals = _relief.TERMINALS, reliefPsi = reliefA }
+        local b = { id = "B", spritePath = _relief.OPEN_BODY, terminals = _relief.TERMINALS, reliefPsi = reliefB }
+        local elements = { { id = "T" }, { id = "G1" }, { id = "R", spritePath = _regulator.BODY,
+            terminals = _regulator.TERMINALS, regulatorSetPsi = regSet, regulatorMaxPsi = 5000 }, { id = "G2" }, { id = "M" }, a, b }
+        local graph = ModelGraph.buildGraph(elements, { { id = "V" } }, {
+            { id = "w1", fromElementId = "T", toElementId = "G1" },
+            { id = "w2", fromElementId = "G1", toElementId = "R", toTerminal = 1 },
+            { id = "w3", fromElementId = "R", fromTerminal = 2, toElementId = "G2" },
+            { id = "w4", fromElementId = "G2", toElementId = "V" },
+            { id = "w5", fromElementId = "V", toElementId = "M" },
+            { id = "w6", fromElementId = "A", fromTerminal = 1, toElementId = "G2" },
+            { id = "w7", fromElementId = "B", fromTerminal = 1, toElementId = "M" },
+        }, { T = "source", G1 = "sink", R = "path", G2 = "sink", V = "gate", M = "sink", A = "sink", B = "sink" })
+        local gates = { V = gateState or "closed" }
+        local limits = _relief.settle(elements, graph, { T = true }, gates, _regulator.apply(elements, graph),
+            function() return tankPsi end)
+        local left = ModelSolver.solveSourceLimits(graph, { T = true }, gates, limits)
+        local function psi(id) return left[id] and left[id].T and math.min(tankPsi, left[id].T) end
+        return a.spritePath == _relief.OPEN_BODY, b.spritePath == _relief.OPEN_BODY,
+            table.concat({ psi("G1"), psi("R"), psi("G2"), psi("M") or "none" }, " ")
+    end
+    for i, case in ipairs({
+        { { 1850, 70, 90, 95 },          false, false, "1850 70 70 70" },
+        { { 1850, 90, 90, 95 },          false, false, "1850 90 90 90" },
+        { { 1850, 100, 90, 95 },         true,  false, "1850 90 90 90" },
+        { { 1850, 100, 95, 90 },         false, true,  "1850 90 90 90" },
+        { { 80, 100, 90, 95 },           false, false, "80 80 80 80" },
+        { { 1850, 100, 90, 50, "open" }, true,  false, "1850 90 90 none" },
+        { { 1850, 100, 95, 50, "open" }, true,  false, "1850 95 95 none" },
+    }) do
+        local aOpen, bOpen, readings = run(unpack(case[1]))
+        if aOpen ~= case[2] or bOpen ~= case[3] then return -i end
+        if readings ~= case[4] then return -10 - i end
+    end
+    for i, systemType in ipairs({ "OXYGEN", "FUEL" }) do
+        local item = _demoCatalogItem(systemType, "RELIEF VALVE")
+        if not item or item.spritePath ~= _relief.BODY then return -20 - i end
+        local old = { id = "RELIEF VALVE_1", shapeType = "circle", componentType = "sink", x = 0.2, y = 0.4, w = 0.04, h = 0.02 }
+        local sys = { systemType = systemType, wires = {}, controls = {}, elements = { old } }
+        for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+        if old.spritePath ~= _relief.BODY or old.shapeType ~= "rect" or #old.terminals ~= 1 then return -30 - i end
+        if math.abs(old.w - 0.08) > 1e-9 or math.abs(old.h - 0.04) > 1e-9 or _relief.psi(old) ~= 90 then return -40 - i end
+    end
+    local graph = { nodes = { A = { role = "sink" }, B = { role = "sink" } } }
+    _relief.sealShut({ { id = "A", spritePath = _relief.BODY }, { id = "B", spritePath = _relief.OPEN_BODY } }, graph)
+    if graph.nodes.A.role ~= "gate" or graph.nodes.B.role ~= "sink" then return -50 end
+    for _, path in ipairs({ _relief.BODY, _relief.FLOW, _relief.OPEN_BODY, _relief.OPEN_FLOW }) do
+        if not love.filesystem.getInfo(path) then return -60 end
     end
     return 1
 end
@@ -16801,6 +16954,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicOxygenMask_artAndFlow",
         ["funcName"]={"schematicOxygenMaskTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicReliefValve_opensAndHoldsLine",
+        ["funcName"]={"schematicReliefValveTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

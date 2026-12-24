@@ -289,6 +289,42 @@ local function solveSourceLimits(graph, sourceStates, gateStates, limits)
     return result
 end
 
+-- Every node whose pressure falls when the relief valve startId opens: {nodeId
+-- -> true}, itself included. That's its own stretch of line, and back up through
+-- any check valve feeding it; what lies past a check valve the other way only
+-- ever gets what this stretch passes on. A shut gate or a regulator ends it (one
+-- feeding the stretch counts, for its outlet), and a source keeps its own.
+-- regulators: {nodeId -> anything}, the pressure regulators in graph.
+local function pressureZone(graph, startId, gateStates, regulators)
+    gateStates = gateStates or {}
+    local back = {} -- nodeId -> {{id, directional}}, never along a one-way edge
+    local function link(a, b, directional)
+        back[a] = back[a] or {}
+        table.insert(back[a], { id = b, directional = directional })
+    end
+    for _, e in ipairs(graph.edges) do
+        if not e.blocked then
+            link(e.toId, e.fromId, e.directional)
+            if not e.directional then link(e.fromId, e.toId) end
+        end
+    end
+    local zone, queue, head = { [startId] = true }, { startId }, 1
+    while head <= #queue do
+        local id = queue[head]; head = head + 1
+        for _, n in ipairs(back[id] or {}) do
+            local node = graph.nodes[n.id]
+            local isRegulator = regulators and regulators[n.id] ~= nil
+            if not zone[n.id] and node.role ~= "source" and (not isRegulator or n.directional) then
+                zone[n.id] = true
+                local isShut = (node.role == "gate" and gateStates[n.id] ~= "closed")
+                    or (node.role == "gatePole" and gateStates[node.gateOf] ~= "closed")
+                if not isRegulator and not isShut then table.insert(queue, n.id) end
+            end
+        end
+    end
+    return zone
+end
+
 -- True if nodeId pushes power INTO the wire behind edge (one of its own
 -- edges). Being reached isn't enough: solve() marks an open gate, an open
 -- gate pole and an off source powered when power arrives at them, but none
@@ -332,6 +368,6 @@ end
 
 return {
     solve = solve, solveWithRules = solveWithRules, solveSourceAttribution = solveSourceAttribution,
-    solveSourceLimits = solveSourceLimits, wireFeed = wireFeed,
+    solveSourceLimits = solveSourceLimits, pressureZone = pressureZone, wireFeed = wireFeed,
     POWERED = POWERED,
 }
