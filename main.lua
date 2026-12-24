@@ -697,17 +697,23 @@ function _fireBottle.psi(source)
     return math.floor(full * source.fillPercent / 100 + 0.5)
 end
 
--- {bottle id -> true} for every bottle whose agent has a way out: a nozzle it
--- reaches, or a duct's open end. A gauge or a thermal disc on its line lets
--- nothing out. attribution: {node id -> set of the sources reaching it}.
+-- {bottle id -> how} for every bottle whose agent has a way out: a nozzle it
+-- reaches, or a duct's open end ("open"), or a blown thermal disc ("disc", when
+-- it has both). A gauge or a disc still in place lets nothing out.
+-- attribution: {node id -> set of the sources reaching it}.
 function _fireBottle.findVenting(canvas, attribution)
     local venting = {}
-    local function letsOut(nodeId)
-        for sourceId in pairs(attribution[nodeId] or {}) do venting[sourceId] = true end
+    local function letsOut(nodeId, how)
+        for sourceId in pairs(attribution[nodeId] or {}) do
+            if venting[sourceId] ~= "disc" then venting[sourceId] = how or "open" end
+        end
     end
     for _, e in ipairs(canvas.elements) do
-        if e.componentType == "sink" and e.spritePath ~= _pressureGauge.BODY
-           and not tostring(e.id):find("^THERMAL DISCHARGE INDICATOR_%d+$") then letsOut(e.id) end
+        if _thermalDisc.isDisc(e) then
+            if e.discBlown then letsOut(e.id, "disc") end
+        elseif e.componentType == "sink" and e.spritePath ~= _pressureGauge.BODY then
+            letsOut(e.id)
+        end
     end
     for _, w in ipairs(canvas.wires) do
         if w.leaking then letsOut(w.pumpedDirection == "forward" and w.toElementId or w.fromElementId) end
@@ -948,6 +954,44 @@ _dischargeNozzle = {
 }
 gdsGui_schematic_setControlFluidSprite(_dischargeNozzle.BODY, _dischargeNozzle.FLOW)
 _airOutlet.flowBodies[_dischargeNozzle.BODY] = true
+
+-- THERMAL DISCHARGE INDICATOR: the disc on the aircraft's skin that a fire
+-- bottle's pressure blows out when it overheats, its port the middle of its left
+-- edge. e.discBlown is set by its pop-up's OVERHEAT button (there's no
+-- temperature model). Which sprite it shows is its state: in place, blown with
+-- agent still leaving, or blown and empty. The disc keeps its own colors.
+_thermalDisc = {
+    BODY = "Sprites/element_thermalDisc.png",
+    FLOW = "Sprites/element_thermalDiscFlow.png",
+    CAP = "Sprites/element_thermalDiscCap.png",
+    VENTING_BODY = "Sprites/element_thermalDiscVenting.png",
+    VENTING_FLOW = "Sprites/element_thermalDiscVentingFlow.png",
+    VENTING_RED = "Sprites/element_thermalDiscVentingRed.png",
+    BLOWN_BODY = "Sprites/element_thermalDiscBlown.png",
+    TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_thermalDisc.BODY, _thermalDisc.FLOW, _thermalDisc.BLOWN_BODY)
+gdsGui_schematic_setControlFluidSprite(_thermalDisc.VENTING_BODY, _thermalDisc.VENTING_FLOW)
+gdsGui_schematic_setElementTrueColorSprite(_thermalDisc.BODY, _thermalDisc.CAP)
+gdsGui_schematic_setElementTrueColorSprite(_thermalDisc.VENTING_BODY, _thermalDisc.VENTING_RED)
+_airOutlet.flowBodies[_thermalDisc.BODY] = true
+_airOutlet.flowBodies[_thermalDisc.VENTING_BODY] = true
+
+function _thermalDisc.isDisc(e)
+    return e.spritePath == _thermalDisc.BODY or e.spritePath == _thermalDisc.VENTING_BODY
+        or e.spritePath == _thermalDisc.BLOWN_BODY
+end
+
+-- attribution: {node id -> set of the sources reaching it}.
+function _thermalDisc.updateSprites(canvas, attribution)
+    for _, e in ipairs(canvas.elements) do
+        if _thermalDisc.isDisc(e) then
+            local isFed = attribution[e.id] and next(attribution[e.id])
+            e.spritePath = not e.discBlown and _thermalDisc.BODY
+                or isFed and _thermalDisc.VENTING_BODY or _thermalDisc.BLOWN_BODY
+        end
+    end
+end
 
 -- What a gauge's screen says for a sensed value like "1850PSI", and whether
 -- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
@@ -1583,11 +1627,10 @@ local SCHEMATIC_CATALOG = {
         -- FUEL's own RELIEF VALVE and PRESSURIZATION's own SAFETY VALVE play
         -- (see either entry's own comment) -- componentType "sink", not
         -- "gate": it isn't pilot-operated, so there's no switch position to
-        -- give it. NOT wired into any pressure/thermal-threshold model yet,
-        -- same deliberate scope limit those entries' own comments already
-        -- explain -- this is just the element.
-        { label = "THERMAL DISCHARGE INDICATOR", abbrev = "FPTD", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink" },
+        -- give it; its pop-up's OVERHEAT button blows it (see _thermalDisc).
+        { label = "THERMAL DISCHARGE INDICATOR", abbrev = "FPTD", kind = "element", shapeType = "rect",
+          spritePath = _thermalDisc.BODY, terminals = _thermalDisc.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "sink" },
         -- The bottle's charge, same live readout as OXYGEN's own PRESSURE GAUGE.
         { label = "PRESSURE GAUGE", abbrev = "FPGA", kind = "element", shapeType = "rect",
           spritePath = _pressureGauge.BODY, gridW = 4, gridH = 3, componentType = "sink" },
@@ -2047,7 +2090,8 @@ _DEMO_CIRCUITS = {
     ["FUEL"]                    = { source = "FUEL TANK", gate = "FUEL SHUTOFF VALVE", sink = "ENGINE" },
     ["PNEUMATICS"]              = { source = "BLEED AIR SOURCE", gate = "BLEED VALVE", sink = "BLEED AIR OUTLET", supply = 45 },
     ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45 },
-    ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600 },
+    ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600,
+                                    disc = "THERMAL DISCHARGE INDICATOR" },
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", sink = "ENGINE" },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
@@ -2059,7 +2103,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 13
+_DEMO_AIRCRAFT_REVISION = 14
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2199,6 +2243,11 @@ function _buildDemoCatalogSystem(catalogEntry)
         local g = addElement(gauge, -(gateHalf + GAP + gauge.gridW / 2))
         links[1] = { src.id, g.id, src.terminals and 1 }
         links[2] = { g.id, gateId, nil, 1 }
+        local disc = circuit.disc and _demoCatalogItem(systemType, circuit.disc)
+        if disc then -- above the gate, off the gauge
+            local d = addElement(disc, disc.gridW / 2 - gateHalf - GAP / 2, nil, -gauge.gridH / 2 - GAP - disc.gridH / 2)
+            table.insert(links, { g.id, d.id, nil, 1 })
+        end
     else
         links[1] = { src.id, gateId, src.terminals and 1, 1 }
     end
@@ -3351,19 +3400,21 @@ function _convertLegacySchematicSystem(sys, report)
             end
             bump("updated fire bottle(s) to fire bottle artwork")
         end
-        -- Discharge nozzles saved while they were a 2 x 2 circle, told apart
-        -- the same way: now 4 x 4 about the same center.
+        -- Discharge nozzles and thermal discs saved while they were a 2 x 2
+        -- circle, told apart the same way: now 4 x 4 about the same center.
+        local isDisc = tostring(e.id):find("^THERMAL DISCHARGE INDICATOR_%d+$")
         if sys.systemType == "FIRE PROTECTION" and e.shapeType == "circle" and not e.spritePath
-           and tostring(e.id):find("^DISCHARGE NOZZLE_%d+$") then
+           and (isDisc or tostring(e.id):find("^DISCHARGE NOZZLE_%d+$")) then
+            local art = isDisc and _thermalDisc or _dischargeNozzle
             e.shapeType = "rect"
-            e.spritePath = _dischargeNozzle.BODY
-            e.terminals = copyPorts(_dischargeNozzle.TERMINALS)
+            e.spritePath = art.BODY
+            e.terminals = copyPorts(art.TERMINALS)
             if e.x and e.y and e.w and e.h then
                 e.x = math.max(0, math.min(1 - e.w * 2, e.x - e.w / 2))
                 e.y = math.max(0, math.min(1 - e.h * 2, e.y - e.h / 2))
                 e.w, e.h = e.w * 2, e.h * 2
             end
-            bump("updated discharge nozzle(s) to nozzle artwork")
+            bump("updated discharge nozzle(s) and thermal disc(s) to their artwork")
         end
         -- Relief valves saved while they were a 2 x 2 circle, told apart the
         -- same way: now 4 x 4 about the same center, at the default pressure.
@@ -4619,6 +4670,7 @@ local function _solveCurrentSchematic()
     end
 
     _actuator.updateSprites(canvas, maxPressureReaching)
+    _thermalDisc.updateSprites(canvas, attribution)
     _airOutlet.updateFlow(canvas, attribution)
 
     -- A wire is live only when one of its ends actually feeds power into
@@ -6131,6 +6183,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.regulatorSetPsi = e.regulatorSetPsi
             el.regulatorMaxPsi = e.regulatorMaxPsi
             el.reliefPsi = e.reliefPsi
+            el.discBlown = e.discBlown
             el.relayLogic = _deepCopyTable(e.relayLogic)
         end
     end
@@ -9857,11 +9910,41 @@ function _fireBottle.controlRows(canvas, entity)
             entity.fillPercent = before
             _applySolvedColorsToCurrentCombination()
         end
-        show(isVenting and "RE-ARM FIRST" or nil)
+        show(isVenting and (isVenting == "disc" and "REPLACE DISC" or "RE-ARM FIRST") or nil)
         _requestSchematicSave()
     end
     show()
     return { chargeRow, rechargeRow }
+end
+
+-- A thermal disc's control-mode pop-up: its state, and one button that blows it
+-- while it's in place (only if there's pressure behind it) or replaces it once
+-- the agent is gone.
+function _thermalDisc.controlRows(entity)
+    local discRow = { key = "elementControlDisc", label = "DISC", target = "derived", value = "" }
+    local button = { key = "elementControlDiscButton", label = "", target = "derived", value = "",
+        choices = { "" }, buttonColors = { {} } }
+    local function show(note)
+        discRow.value = note or (not entity.discBlown and "IN PLACE")
+            or (entity.spritePath == _thermalDisc.VENTING_BODY and "VENTING") or "BLOWN"
+        button.choices[1] = entity.discBlown and "REPLACE DISC" or "OVERHEAT"
+        button.buttonColors[1] = entity.discBlown and { 0.15, 0.7, 0.3, 1 } or { 0.8, 0.15, 0.15, 1 }
+    end
+    _fireBottle.refreshRows = show
+    button.onChange = function()
+        button.value = ""
+        if entity.spritePath == _thermalDisc.VENTING_BODY then return end
+        if not entity.discBlown and entity.fluidHidden then
+            show("NO PRESSURE")
+            return
+        end
+        entity.discBlown = not entity.discBlown or nil
+        _applySolvedColorsToCurrentCombination()
+        show()
+        _requestSchematicSave()
+    end
+    show()
+    return { discRow, button }
 end
 
 function love.update(dt)
@@ -12465,6 +12548,8 @@ function schematicElementStatusText(canvasName, elementId)
     end
     if entity and entity.spritePath == _pressureGauge.BODY then return nil end -- it's on the screen
     if entity and entity.spritePath == _fireBottle.BODY and entity.fillPercent == 0 then return "EMPTY" end
+    if entity and entity.spritePath == _thermalDisc.VENTING_BODY then return "VENTING" .. (voltage and ("  " .. voltage) or "") end
+    if entity and entity.spritePath == _thermalDisc.BLOWN_BODY then return "BLOWN" end
     if entity and entity.spritePath == _regulator.BODY then
         local set = _regulator.setPsi(entity)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
@@ -12595,7 +12680,7 @@ end
 
 -- gdsGui_schematic_openElementControlRows' own callback (registered once
 -- in love.load() via gdsGui_schematic_setElementControlRowsCallback): a
--- fluid tank's, pressure regulator's or fire bottle's control-mode quick view -- nil for anything else, so
+-- fluid tank's, regulator's, fire bottle's or thermal disc's control-mode quick view -- nil for anything else, so
 -- tapping a plain valve/manifold/check-valve in control mode still does
 -- nothing, same as today. Unlike _tankRows' own LEVEL/QUANTITY rows
 -- (design mode's PROPERTIES menu, only actually applied if/when SAVE is
@@ -12626,6 +12711,7 @@ function _elementControlRows(canvasName, elementId)
         return { setRow, outletRow }
     end
     if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
+    if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     local capacity = tonumber(entity.tankMaxCapacity)
     if not capacity or capacity <= 0 then return nil end
@@ -15052,13 +15138,14 @@ function demoAircraftCircuitsTest()
     for i, sys in ipairs(aircraft.systems) do
         local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
         local hasGauge = _DEMO_CIRCUITS[sys.systemType].gauge ~= nil
-        local numElements = branches and 6 + #branches or hasGauge and 3 or 2
+        local numElements = branches and 6 + #branches or hasGauge and 4 or 2
         if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
         local source, gate = sys.elements[1], sys.controls[1]
         local types, sinks = { [gate.id] = gate.componentType }, {}
         for _, e in ipairs(sys.elements) do
             types[e.id] = e.componentType
             if e.spritePath == _pressureGauge.BODY then gauge = gauge or e
+            elseif _thermalDisc.isDisc(e) then -- on the bottle's side of the gate
             elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
         if not source.voltage or not source.poweredColor or hasGauge ~= (gauge ~= nil) then return -150 - i end
@@ -15228,8 +15315,8 @@ function schematicFireBottleTest()
     local a, b = bottle("A"), bottle("B")
     local canvas = { wires = { { fromElementId = "A", toElementId = "M", pumpedDirection = "forward" } }, elements = { a, b,
         { id = "G", componentType = "sink", spritePath = _pressureGauge.BODY },
-        { id = "THERMAL DISCHARGE INDICATOR_1", componentType = "sink" }, { id = "N", componentType = "sink" } } }
-    local reach = { G = { A = true }, ["THERMAL DISCHARGE INDICATOR_1"] = { A = true }, M = { A = true }, N = { B = true } }
+        { id = "D", componentType = "sink", spritePath = _thermalDisc.BODY }, { id = "N", componentType = "sink" } } }
+    local reach = { G = { A = true }, D = { A = true }, M = { A = true }, N = { B = true } }
     local venting = _fireBottle.findVenting(canvas, reach)
     if venting.A or not venting.B then return -1 end
     canvas.wires[1].leaking = true
@@ -15255,8 +15342,33 @@ function schematicFireBottleTest()
     return 1
 end
 
--- A discharge nozzle saved as a circle converts once, about the same center,
--- leaving the thermal disc alone, and sprays only while a source reaches it.
+-- A thermal disc in place lets nothing out; blown it lets its bottle's agent
+-- out whatever the valve does, then shows an empty port.
+function schematicThermalDiscTest()
+    local item = _demoCatalogItem("FIRE PROTECTION", "THERMAL DISCHARGE INDICATOR")
+    if not item or item.spritePath ~= _thermalDisc.BODY then return -1 end
+    local disc = { id = "D", componentType = "sink", spritePath = _thermalDisc.BODY }
+    local canvas = { wires = {}, elements = { disc, { id = "N", componentType = "sink" } } }
+    local fed = { D = { B = true }, N = { B = true, C = true } }
+    _thermalDisc.updateSprites(canvas, fed)
+    local venting = _fireBottle.findVenting(canvas, { D = { B = true } })
+    if disc.spritePath ~= _thermalDisc.BODY or venting.B then return -2 end
+    disc.discBlown = true
+    _thermalDisc.updateSprites(canvas, fed)
+    venting = _fireBottle.findVenting(canvas, fed)
+    if disc.spritePath ~= _thermalDisc.VENTING_BODY or venting.B ~= "disc" or venting.C ~= "open" then return -3 end
+    _thermalDisc.updateSprites(canvas, {})
+    if disc.spritePath ~= _thermalDisc.BLOWN_BODY or next(_fireBottle.findVenting(canvas, {})) then return -4 end
+    disc.discBlown = nil
+    _thermalDisc.updateSprites(canvas, {})
+    if disc.spritePath ~= _thermalDisc.BODY then return -5 end
+    for key, path in pairs(_thermalDisc) do
+        if type(path) == "string" and not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
+-- A discharge nozzle saved as a circle converts once, about the same center, and sprays only while a source reaches it.
 function schematicDischargeNozzleTest()
     local item = _demoCatalogItem("FIRE PROTECTION", "DISCHARGE NOZZLE")
     if not item or item.spritePath ~= _dischargeNozzle.BODY then return -1 end
@@ -15269,7 +15381,7 @@ function schematicDischargeNozzleTest()
     if nozzle.spritePath ~= _dischargeNozzle.BODY or nozzle.shapeType ~= "rect" or #nozzle.terminals ~= 1 then return -2 end
     if math.abs(nozzle.w - 0.08) > 1e-9 or math.abs(nozzle.h - 0.04) > 1e-9
        or math.abs(nozzle.x - 0.18) > 1e-9 or math.abs(nozzle.y - 0.39) > 1e-9 then return -3 end
-    if disc.spritePath then return -4 end
+    if disc.spritePath ~= _thermalDisc.BODY or math.abs(disc.w - 0.08) > 1e-9 then return -4 end
     _airOutlet.updateFlow({ elements = { nozzle } }, { [nozzle.id] = { B = true } })
     if nozzle.fluidHidden then return -5 end
     _airOutlet.updateFlow({ elements = { nozzle } }, {})
@@ -17165,6 +17277,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicFireBottle_emptiesWhenFired",
         ["funcName"]={"schematicFireBottleTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicThermalDisc_blowsOnOverheat",
+        ["funcName"]={"schematicThermalDiscTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
