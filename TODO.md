@@ -194,8 +194,12 @@ distinct *identity* per system, not just functional cues:
 
 ### Remaining element sprites
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(39 elements, 44 catalog items; checked ones are done: 13 of 39, 26 left). OXYGEN and FIRE PROTECTION
-are finished. Suggested next: DUCT, which finishes PNEUMATICS:
+(38 elements, 44 catalog items; checked ones are done: 13 of 38, 25 left). OXYGEN and FIRE PROTECTION
+are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
+every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
+`schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
+ever a naming gap. Suggested next: CONTROLLER, which finishes PRESSURIZATION:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -206,7 +210,6 @@ are finished. Suggested next: DUCT, which finishes PNEUMATICS:
 - [ ] CONTROLLER (PRESSURIZATION)
 - [x] CREW MASK (OXYGEN)
 - [x] DISCHARGE NOZZLE (FIRE PROTECTION)
-- [ ] DUCT (PNEUMATICS, ICE AND RAIN PROTECTION)
 - [ ] ENGINE (FUEL, POWERPLANT)
 - [ ] FEEL COMPUTER (FLIGHT CONTROLS)
 - [x] FIRE BOTTLE (FIRE PROTECTION)

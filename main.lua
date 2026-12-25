@@ -1584,20 +1584,20 @@ local SCHEMATIC_CATALOG = {
           gridW = 4, gridH = 4, componentType = "source" },
         -- No defaultProperties — PRESSURE is sensed, not authored (same
         -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
-        -- gives).
-        { label = "DUCT", abbrev = "DUCT", kind = "element", shapeType = "rect",
+        -- gives). Smaller single-tap sibling of MANIFOLD below — same
+        -- generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- tube-split graphic (one trunk splitting into n outflow ducts off a
+        -- header spine), just a smaller default footprint for a local
+        -- branch tap rather than a full distribution header. Renamed from
+        -- plain DUCT to make that manifold relationship explicit in the
+        -- catalog rather than something pilots discover by placing it.
+        { label = "DUCT MANIFOLD", abbrev = "BDMF", kind = "element", shapeType = "rect",
           gridW = 4, gridH = 2, componentType = "path" },
-        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
-        -- design as HYDRAULIC's own MANIFOLD above (see that entry's own
-        -- comment) — one trunk duct splitting into n outflow ducts off a
-        -- header spine. Structurally identical to this same catalog's own
-        -- DUCT just above (componentType "path" + shapeType "rect" + no
-        -- sprite is the only signature schematicElementPlacementConfigured
-        -- matches to build the tube-split graphic — see its own comment) —
-        -- DUCT already picks up the same OUTFLOW PORTS prompt for that
-        -- reason; this entry just gives the branching case its own name in
-        -- the catalog instead of leaving pilots to discover it by placing
-        -- a plain DUCT.
+        -- Same generated tube-split graphic as DUCT MANIFOLD above
+        -- (componentType "path" + shapeType "rect" + no sprite is the only
+        -- signature schematicElementPlacementConfigured matches to build it
+        -- — see its own comment) — just the larger default footprint, a
+        -- full header spine vs. DUCT MANIFOLD's single tap.
         { label = "MANIFOLD", abbrev = "BMFD", kind = "element", shapeType = "rect",
           gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
         -- Same non-user-operated, one-way role as the other systems' own
@@ -1899,14 +1899,19 @@ local SCHEMATIC_CATALOG = {
           spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         -- No defaultProperties — PRESSURE is sensed, not authored (same
         -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
-        -- gives).
-        { label = "DUCT", abbrev = "IRDC", kind = "element", shapeType = "rect",
+        -- gives). Smaller single-tap sibling of MANIFOLD below — same
+        -- generated, NOT reshapable, relocate/cardinal-rotate-only
+        -- tube-split graphic as every other system's own MANIFOLD (see
+        -- HYDRAULIC's own entry for the full comment), just a smaller
+        -- default footprint for a local branch tap (e.g. feeding one wing
+        -- leading edge off a single bleed line) rather than a full header
+        -- spine feeding both.
+        { label = "DUCT MANIFOLD", abbrev = "IRDM", kind = "element", shapeType = "rect",
           gridW = 4, gridH = 2, componentType = "path" },
-        -- Same generated, NOT reshapable, relocate/cardinal-rotate-only
-        -- design as every other system's own MANIFOLD above (see
-        -- HYDRAULIC's own entry for the full comment) -- one trunk duct
-        -- splitting into n outflow lines off a header spine (e.g. feeding
-        -- both wing leading edges off a single bleed tap).
+        -- Same generated tube-split graphic as DUCT MANIFOLD above, just the
+        -- larger default footprint — a full header spine feeding both wing
+        -- leading edges off a single bleed tap, vs. DUCT MANIFOLD's single
+        -- tap.
         { label = "MANIFOLD", abbrev = "IRMF", kind = "element", shapeType = "rect",
           gridW = 8, gridH = 3, componentType = "path", terminals = _MANIFOLD_TERMINALS },
         -- Non-user-operated, one-way flow -- same role/geometry-derived
