@@ -776,6 +776,16 @@ _airOutlet = {
 gdsGui_schematic_setControlFluidSprite(_airOutlet.BODY, _airOutlet.FLOW)
 gdsGui_schematic_setControlFluidSprite(_airOutlet.BLEED_BODY, _airOutlet.BLEED_FLOW)
 
+-- BLEED AIR SOURCE: an engine compressor cut open and seen from above, intake
+-- toward the nose, its bleed port low on the right edge, on a grid line at its
+-- 4 x 4 size. Air fills it only while it has a pressure set.
+_bleedSource = {
+    BODY = "Sprites/element_bleedAirSource.png",
+    FLOW = "Sprites/element_bleedAirSourceFlow.png",
+    TERMINALS = { { x = 0.5, y = 0.25, exitX = 1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_bleedSource.BODY, _bleedSource.FLOW)
+
 -- The oxygen masks, by catalog label. CREW MASK: a quick-donning mask seen
 -- from the front. PASSENGER MASK: a drop-down cup seen from the side, its
 -- reservoir bag below. THERAPEUTIC MASK: a medical mask seen from the front,
@@ -1120,6 +1130,8 @@ function _airOutlet.updateFlow(canvas, attribution)
     for _, e in ipairs(canvas.elements) do
         if _airOutlet.flowBodies[e.spritePath or ""] then
             e.fluidHidden = not (attribution[e.id] and next(attribution[e.id]))
+        elseif e.spritePath == _bleedSource.BODY then
+            e.fluidHidden = (tonumber((tostring(e.voltage or ""):match("^[%d%.]+"))) or 0) == 0
         end
     end
 end
@@ -1567,8 +1579,9 @@ local SCHEMATIC_CATALOG = {
         -- No defaultProperties — PRESSURE already comes from the placement
         -- grid's own source TYPE/VALUE row (same reasoning BATTERY's own
         -- comment, above in the ELECTRICAL catalog, gives for VOLTAGE).
-        { label = "BLEED AIR SOURCE", abbrev = "BSRC", kind = "element", shapeType = "circle",
-          gridW = 3, gridH = 3, componentType = "source" },
+        { label = "BLEED AIR SOURCE", abbrev = "BSRC", kind = "element", shapeType = "rect",
+          spritePath = _bleedSource.BODY, terminals = _bleedSource.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "source" },
         -- No defaultProperties — PRESSURE is sensed, not authored (same
         -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
         -- gives).
@@ -1641,8 +1654,9 @@ local SCHEMATIC_CATALOG = {
         -- already comes from the placement grid's own source TYPE/VALUE
         -- row (same reasoning BATTERY's own comment, above in the
         -- ELECTRICAL catalog, gives for VOLTAGE).
-        { label = "BLEED AIR SOURCE", abbrev = "PSRC", kind = "element", shapeType = "circle",
-          gridW = 3, gridH = 3, componentType = "source" },
+        { label = "BLEED AIR SOURCE", abbrev = "PSRC", kind = "element", shapeType = "rect",
+          spritePath = _bleedSource.BODY, terminals = _bleedSource.TERMINALS,
+          gridW = 4, gridH = 4, componentType = "source" },
         -- The cabin's own automatic positive-pressure relief valve --
         -- vents excess cabin pressure on its own if OUTFLOW VALVE (and
         -- CONTROLLER/MODE SWITCH behind it) ever let differential
@@ -2220,7 +2234,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 18
+_DEMO_AIRCRAFT_REVISION = 19
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3565,6 +3579,22 @@ function _convertLegacySchematicSystem(sys, report)
                 e.w, e.h = w, h
             end
             bump("updated fire bottle(s) to fire bottle artwork")
+        end
+        -- Bleed air sources saved while they were a 3 x 3 circle, told apart the
+        -- same way in any system (a copy of the demo has them in four): now
+        -- 4 x 4 about the same center. Their ducts settle onto the port when the
+        -- system is next opened.
+        if e.shapeType == "circle" and not e.spritePath and tostring(e.id):find("^BLEED AIR SOURCE_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _bleedSource.BODY
+            e.terminals = copyPorts(_bleedSource.TERMINALS)
+            if e.x and e.y and e.w and e.h then
+                local w, h = e.w * 4 / 3, e.h * 4 / 3
+                e.x = math.max(0, math.min(1 - w, e.x - (w - e.w) / 2))
+                e.y = math.max(0, math.min(1 - h, e.y - (h - e.h) / 2))
+                e.w, e.h = w, h
+            end
+            bump("updated bleed air source(s) to compressor artwork")
         end
         -- Discharge nozzles and thermal discs saved while they were a 2 x 2
         -- circle, told apart the same way: now 4 x 4 about the same center.
@@ -15798,6 +15828,38 @@ function schematicElementControlSheetTest()
     return result
 end
 
+-- A bleed air source saved as a circle converts once, about the same center, its
+-- ducts settle onto its port, and it holds air only with a pressure set.
+function schematicBleedAirSourceTest()
+    for _, systemType in ipairs({ "PNEUMATICS", "PRESSURIZATION" }) do
+        local item = _demoCatalogItem(systemType, "BLEED AIR SOURCE")
+        if not item or item.spritePath ~= _bleedSource.BODY then return -1 end
+    end
+    local src = { id = "BLEED AIR SOURCE_1", shapeType = "circle", componentType = "source", x = 0.2, y = 0.4, w = 0.06, h = 0.03 }
+    local sys = { systemType = "PNEUMATICS", wires = {}, controls = {}, elements = { src } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if src.spritePath ~= _bleedSource.BODY or src.shapeType ~= "rect" or #src.terminals ~= 1 then return -2 end
+    if math.abs(src.w - 0.08) > 1e-9 or math.abs(src.h - 0.04) > 1e-9
+       or math.abs(src.x - 0.19) > 1e-9 or math.abs(src.y - 0.395) > 1e-9 then return -3 end
+    for voltage, isHidden in pairs({ ["45"] = false, ["0"] = true, [""] = true }) do
+        src.voltage = voltage
+        _airOutlet.updateFlow({ elements = { src } }, {})
+        if src.fluidHidden ~= isHidden then return -4 end
+    end
+    local canvas, _, restore = _reshapeTestSetup("unitTestCanvasBleedSource")
+    gdsGui_schematic_addElement(canvas.name, src.id, src.shapeType, src.x, src.y, src.w, src.h, "S", nil, nil, 0,
+        src.spritePath, "source", src.terminals)
+    gdsGui_schematic_addWire(canvas.name, "w1", src.id, "tank")
+    gdsGui_schematic_addWire(canvas.name, "w2", "tank", src.id)
+    local onPort = #canvas.wires == 2 and canvas.wires[1].fromTerminal == 1 and canvas.wires[2].toTerminal == 1
+    restore()
+    if not onPort then return -5 end
+    for _, path in ipairs({ _bleedSource.BODY, _bleedSource.FLOW }) do
+        if not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
 -- A sensing loop is drawn like any connector, plug to plug on one detector, with
 -- a path to edit; a duct can't take a plug nor a loop a duct's element, and a
 -- loop feeds nothing and glows only in a fire.
@@ -17790,6 +17852,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicElementControlSheet_iosRows",
         ["funcName"]={"schematicElementControlSheetTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicBleedAirSource_artAndPort",
+        ["funcName"]={"schematicBleedAirSourceTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

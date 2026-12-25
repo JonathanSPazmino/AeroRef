@@ -197,7 +197,7 @@ These catalog elements still draw as plain circles/rectangles and need their own
 (39 elements, 44 catalog items; checked ones are done):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
-- [ ] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
+- [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
 - [ ] CABIN TEMP CONTROLLER (AIR CONDITIONING)
 - [ ] CABLE RUN (FLIGHT CONTROLS)
 - [ ] CONTROL COLUMN (FLIGHT CONTROLS)
