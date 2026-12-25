@@ -194,7 +194,8 @@ distinct *identity* per system, not just functional cues:
 
 ### Remaining element sprites
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(39 elements, 44 catalog items; checked ones are done):
+(39 elements, 44 catalog items; checked ones are done: 13 of 39, 26 left). OXYGEN and FIRE PROTECTION
+are finished. Suggested next: DUCT, which finishes PNEUMATICS:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -389,6 +390,17 @@ These catalog elements still draw as plain circles/rectangles and need their own
       already deliberately avoid doing (see `schematicOpenGateShowsUnpoweredColorTest`'s own comment on
       the identical constraint) since a test run mid-session (the dev panel's re-run button) would
       otherwise hijack whatever real schematic the user has open
+- [x] Open every element's control-mode actions (fire detector, thermal disc, fire bottle, pressure
+      regulator, tanks) in the iOS-style sheet instead of the property grid
+- [x] Let the user link fire detectors to a FIRE WARNING LIGHT, and warning lights to a TEST SWITCH, from
+      their PROPERTIES menus
+- [ ] GROUND SWITCH DEPENDENT looks lost when a system is reopened: it's saved on the element/control, but
+      `_openSystemIntoCanvas` (main.lua) never copies `groundDependent` back. Found by reading the code,
+      not yet reproduced in the app
+- [ ] Fix the `schematicPump_everyPumpHasPorts` unit test: it expects 2 pumps in the catalog, but there are
+      3 since POWERPLANT's OIL PUMP
+- [ ] Fix the `schematicGallery_holdThenDragRearrangesAndPersists` unit test, failing since
+      commit 35843e8 or earlier; cause not yet looked into
 
 ## 5. Compliance & store readiness
 - [ ] Update `terms.txt` / privacy policy to cover payments, restore, and refunds
