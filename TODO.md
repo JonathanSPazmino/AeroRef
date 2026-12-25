@@ -193,6 +193,19 @@ distinct *identity* per system, not just functional cues:
         used for the live check was deleted afterward — no save-file residue
 
 ### Remaining element sprites
+**Workflow for every item below — follow in order, don't skip ahead:**
+1. Suggest the next catalog item below that still needs its own artwork.
+2. Wait for the user to confirm which element to actually do next.
+3. Present 3 sprite concepts for it. For each, open the generated PNG at min/mid/max
+   zoom-level sizes, for every visual status that element has (powered/unpowered tint,
+   on/off, any other sprite-swap state) — not one static preview at one size.
+4. Wait for the user to select and approve exactly one of the 3 concepts.
+5. Only then wire the approved sprite into (a) the SCHEMATIC_CATALOG entry (spritePath,
+   plus a `_convertLegacySchematicSystem` migration if an existing save could have one
+   already placed) AND (b) the DEMO AIRCRAFT system (`_DEMO_CIRCUITS`/
+   `_buildDemoCatalogSystem`, or a `demoAircraftBaked.lua` override) so the finished
+   element actually shows up in the free showcase, not just reachable from the catalog.
+
 These catalog elements still draw as plain circles/rectangles and need their own artwork
 (38 elements, 44 catalog items; checked ones are done: 14 of 38, 24 left). OXYGEN and FIRE PROTECTION
 are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
