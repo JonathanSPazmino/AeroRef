@@ -194,12 +194,17 @@ distinct *identity* per system, not just functional cues:
 
 ### Remaining element sprites
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 13 of 38, 25 left). OXYGEN and FIRE PROTECTION
+(38 elements, 44 catalog items; checked ones are done: 14 of 38, 24 left). OXYGEN and FIRE PROTECTION
 are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
-ever a naming gap. Suggested next: CONTROLLER, which finishes PRESSURIZATION:
+ever a naming gap. CONTROLLER (PRESSURIZATION) is done: twin round gauge dials (CABIN ALT, RATE)
+on the same mounting-plate/corner-rivet house style as the other sprites, `_CONTROLLER_SPRITE_PATH`
+("Sprites/element_controller.png"), wired onto the catalog entry and backfilled for existing saves
+via a new `_convertLegacySchematicSystem` block (same shape/size as always, so only the spritePath
+needed adding). Suggested next: SAFETY VALVE, then MODE SWITCH — the two PRESSURIZATION items still
+left, finishing that system:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -207,7 +212,7 @@ ever a naming gap. Suggested next: CONTROLLER, which finishes PRESSURIZATION:
 - [ ] CABLE RUN (FLIGHT CONTROLS)
 - [ ] CONTROL COLUMN (FLIGHT CONTROLS)
 - [ ] CONTROL SURFACE (FLIGHT CONTROLS)
-- [ ] CONTROLLER (PRESSURIZATION)
+- [x] CONTROLLER (PRESSURIZATION)
 - [x] CREW MASK (OXYGEN)
 - [x] DISCHARGE NOZZLE (FIRE PROTECTION)
 - [ ] ENGINE (FUEL, POWERPLANT)

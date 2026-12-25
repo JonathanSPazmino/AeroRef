@@ -676,6 +676,12 @@ _BATTERY_TERMINALS = { { x = -0.011, y = -0.476, exitX = 0, exitY = -1 } }
 _OXYGEN_CYLINDER_SPRITE_PATH = "Sprites/element_oxygenCylinder.png"
 _OXYGEN_CYLINDER_TERMINALS = { { x = 0.255, y = -0.346, exitX = 1, exitY = 0 } }
 
+-- CONTROLLER (PRESSURIZATION): twin round gauges (CABIN ALT, RATE) on a
+-- mounting plate, same "avionics logic box" as the catalog entry's own
+-- comment describes — no terminals, no flow/powered state, just the one
+-- static image.
+_CONTROLLER_SPRITE_PATH = "Sprites/element_controller.png"
+
 -- FIRE BOTTLE: a sphere of agent, its one port the discharge neck at the bottom.
 -- Its charge is e.fillPercent (nil is full), the level its fluid is drawn at;
 -- its pressure falls with it. Once something lets the agent out it all goes in
@@ -1688,6 +1694,7 @@ local SCHEMATIC_CATALOG = {
         -- does through every componentType above, so no source/path/gate/
         -- sink role fits it (see this system's own header comment).
         { label = "CONTROLLER", abbrev = "CTLR", kind = "element", shapeType = "rect",
+          spritePath = _CONTROLLER_SPRITE_PATH,
           defaultProperties = {"CABIN ALT", "RATE"}, gridW = 4, gridH = 3 },
         -- Deliberately untagged: AUTO/MANUAL is a mode selector (which
         -- logic drives OUTFLOW VALVE), not a connected/disconnected flow
@@ -3569,6 +3576,14 @@ function _convertLegacySchematicSystem(sys, report)
                 e.w, e.h = e.w * 2, e.h * 2
             end
             bump("updated pressure regulator(s) to regulator artwork")
+        end
+        -- Controllers saved before they had their own artwork: same shape and
+        -- size as always (a plain 4 x 3 rect, CONTROLLER's own catalog entry
+        -- never changed), so just the sprite gets added, no geometry to fix up.
+        if sys.systemType == "PRESSURIZATION" and not e.spritePath
+           and tostring(e.id):find("^CONTROLLER_%d+$") then
+            e.spritePath = _CONTROLLER_SPRITE_PATH
+            bump("updated controller(s) to the gauge artwork")
         end
         -- Fire bottles saved while they were a 3 x 3 circle, told apart the
         -- same way: now 4 x 4 about the same center.
