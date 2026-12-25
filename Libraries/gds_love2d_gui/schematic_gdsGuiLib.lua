@@ -1979,8 +1979,7 @@ end
 -- each labeled; then, once picked, just that one, until the wire is drawn.
 function _terminals.drawPick(canvas)
     local id, chosen = canvas.pendingWirePortPick, nil
-    local noun = _pipes.noun(canvas)
-    local prompt = "TAP THE PORT TO RUN THE " .. noun .. " FROM"
+    local prompt = "TAP THE PORT TO RUN THE %s FROM"
     if not id and canvas.pendingWireFromId and canvas.pendingWireFromTerminal then
         id, chosen = canvas.pendingWireFromId, canvas.pendingWireFromTerminal
     elseif not id and canvas.wireTool.fromId and canvas.wireTool.portPicked then
@@ -2004,11 +2003,11 @@ function _terminals.drawPick(canvas)
         end
     end
     if chosen and prompt then
-        prompt = "DRAG FROM " .. _terminals.label(anchor, chosen) .. " TO WHERE THE " .. noun .. " GOES"
+        prompt = "DRAG FROM " .. _terminals.label(anchor, chosen) .. " TO WHERE THE %s GOES"
     end
     if prompt then
         love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.printf(prompt, canvas.x, canvas.y + 4, canvas.w, "center")
+        love.graphics.printf(prompt:format(_pipes.noun(canvas, anchor)), canvas.x, canvas.y + 4, canvas.w, "center")
     end
 end
 
@@ -2282,9 +2281,15 @@ local function _connectorSnapTarget(canvas)
     if not canvas.wireTool.fromId then return nil end
     local x, y = canvas.wireTool.curX, canvas.wireTool.curY
     local target = _hitAnchorNear(canvas, x, y)
-    if target and target.id ~= canvas.wireTool.fromId then
+    if not target then return nil end
+    local kind = _pipes.anchorLineKind(_findAnchor(canvas, canvas.wireTool.fromId))
+    if _pipes.anchorLineKind(target) ~= kind then return nil end
+    if target.id ~= canvas.wireTool.fromId then
         return target, _terminals.nearest(canvas, target, x, y)
     end
+    -- A line of the element's own kind can come back to another of its ports.
+    local index = kind and canvas.wireTool.fromTerminal and _terminals.pickAt(canvas, target, x, y)
+    if index and index ~= canvas.wireTool.fromTerminal then return target, index end
     return nil
 end
 
@@ -2827,6 +2832,7 @@ function gdsGui_schematic_addWire(canvasName, id, fromElementId, toElementId, de
         defaultColor = defaultColor or _DEFAULT_COLOR, pendingColor = nil,
         directionOverride = directionOverride, predictedColor = nil,
     })
+    _pipes.seedLoop(canvas, canvas.wires[#canvas.wires])
 end
 
 function gdsGui_schematic_removeWire(canvasName, id)
@@ -3075,6 +3081,68 @@ end
 _pipes.trueColorSprites = {}
 function gdsGui_schematic_setElementTrueColorSprite(bodySpritePath, colorSpritePath)
     _pipes.trueColorSprites[bodySpritePath] = colorSpritePath
+end
+
+-- Gives an element's body sprite a kind of line of its own (e.g. a detector's
+-- sensing loop): its ports take only lines of that kind, run to another such
+-- element or back to the same one, and nothing else on the canvas takes them.
+-- Such a line draws as a clamped tube (see _pipes.drawTube) and carries no
+-- flow. name: what the menus call it. isHot: its lines glow while an element
+-- at either end shows this sprite. Keyed by sprite like the pairings above, so
+-- a line's kind follows from what it's attached to and is never saved.
+_pipes.lineKinds = {}
+function gdsGui_schematic_setSpriteLineKind(bodySpritePath, name, isHot)
+    _pipes.lineKinds[bodySpritePath] = { name = name, isHot = isHot }
+end
+
+-- The name of the line kind anchor's ports take, nil for ordinary connectors.
+function _pipes.anchorLineKind(anchor)
+    local kind = anchor and anchor.spritePath and _pipes.lineKinds[anchor.spritePath]
+    return kind and kind.name
+end
+
+-- w's line kind and whether it's hot, nil for an ordinary connector, including
+-- one with only one end on such an element (possible in an older save).
+function _pipes.lineKindOf(canvas, w)
+    local fromE = _findAnchor(canvas, w.fromElementId)
+    local name = _pipes.anchorLineKind(fromE)
+    if not name then return nil end
+    local toE = _findAnchor(canvas, w.toElementId)
+    if _pipes.anchorLineKind(toE) ~= name then return nil end
+    return name, _pipes.lineKinds[fromE.spritePath].isHot or _pipes.lineKinds[toE.spritePath].isHot
+end
+
+-- Public form of _pipes.lineKindOf, for the app layer.
+function gdsGui_schematic_wireLineKind(canvasName, wireId)
+    local canvas = _findCanvas(canvasName)
+    local w = canvas and _findWire(canvas, wireId)
+    if w then return _pipes.lineKindOf(canvas, w) end
+end
+
+-- A line from one port of an element back to another starts out as a loop
+-- standing off the element, so there's a path to edit. Does nothing for any
+-- other line, or one that has a path already.
+function _pipes.seedLoop(canvas, w)
+    if w.waypoints or w.fromElementId ~= w.toElementId or w.fromTerminal == w.toTerminal then return end
+    local e = _findElement(canvas, w.fromElementId)
+    local t1 = e and e.terminals and e.terminals[w.fromTerminal]
+    if not t1 or not e.terminals[w.toTerminal] then return end
+    local x1, y1 = _terminals.point(canvas, e, w.fromTerminal)
+    local x2, y2 = _terminals.point(canvas, e, w.toTerminal)
+    local rot = math.rad(e.rotation or 0)
+    local ex, ey = t1.exitX or 0, t1.exitY or 0
+    local outX, outY = ex * math.cos(rot) - ey * math.sin(rot), ex * math.sin(rot) + ey * math.cos(rot)
+    local span = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2)
+    if span == 0 then return end
+    local sideX, sideY = (x1 - x2) / span, (y1 - y2) / span
+    local cell = _GRID_SPACING_PX * canvas.zoom
+    w.waypoints = {}
+    for _, p in ipairs({ { x1, y1, 2, 0 }, { x1, y1, 2, 3 }, { x1, y1, 9, 3 }, { x2, y2, 9, -3 }, { x2, y2, 2, -3 }, { x2, y2, 2, 0 } }) do
+        local px = p[1] + (outX * p[3] + sideX * p[4]) * cell
+        local py = p[2] + (outY * p[3] + sideY * p[4]) * cell
+        local x, y = _toFraction(canvas, px, py)
+        table.insert(w.waypoints, { x = math.max(0, math.min(1, x)), y = math.max(0, math.min(1, y)) })
+    end
 end
 
 -- Gives an element's body sprite a digital screen: a number in seven-segment
@@ -5643,7 +5711,7 @@ function gdsGui_schematic_openElementEditMenu(canvasName, elementId)
     local el = _findElement(canvas, elementId)
     if not el then return end
     canvas._elementEditTargetId = elementId
-    local options = {_pipes.addLabel(canvas), "RENAME", "PROPERTIES", "DELETE"}
+    local options = {_pipes.addLabel(canvas, el), "RENAME", "PROPERTIES", "DELETE"}
     if _shapePoly.allowed(canvas, el) then
         table.insert(options, 3, "MIRROR")
         table.insert(options, 4, "ADD PORT")
@@ -5674,7 +5742,7 @@ function gdsGui_schematic_internal_onElementEditChosen(canvasName, index, option
     local canvas = _findCanvas(canvasName)
     if not canvas or not canvas._elementEditTargetId then return end
     local elementId = canvas._elementEditTargetId
-    if optionText == _pipes.addLabel(canvas) then
+    if optionText == _pipes.addLabel(canvas, _findElement(canvas, elementId)) then
         -- ADD WIRE tapped: arm a one-shot wire-drag whose fixed start is
         -- this element (see canvas.pendingWireFromId in
         -- gdsGui_schematic_pressed) — keeps it selected (highlighted)
@@ -5832,7 +5900,7 @@ function gdsGui_schematic_openWireEditMenu(canvasName, wireId)
     -- noDelete: an app-set flag for an item that only goes away along with
     -- whatever owns it (e.g. a relay's command wire and switch).
     if w.noDelete then
-        gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(_pipes.noun(canvas) .. ": " .. wireId .. "\nCan't be deleted on its own — delete the item it belongs to."),
+        gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(_pipes.wireNoun(canvas, w) .. ": " .. wireId .. "\nCan't be deleted on its own — delete the item it belongs to."),
             {"OK"}, "gdsGui_schematic_internal_onWireEditCancelled", "gdsGui_schematic_internal_onWireEditCancelled")
         return
     end
@@ -5841,7 +5909,7 @@ function gdsGui_schematic_openWireEditMenu(canvasName, wireId)
     local options = { "EDIT PATH" }
     if w.waypoints then table.insert(options, "RESET PATH") end
     table.insert(options, "DELETE")
-    gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(_pipes.noun(canvas) .. ": " .. wireId), options,
+    gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(_pipes.wireNoun(canvas, w) .. ": " .. wireId), options,
         "gdsGui_schematic_internal_onWireEditChosen", "gdsGui_schematic_internal_onWireEditCancelled", #options)
 end
 
@@ -5870,6 +5938,7 @@ function gdsGui_schematic_internal_onWireEditChosen(canvasName, index, optionTex
         if w and w.waypoints then
             _pushUndo(canvas)
             w.waypoints = nil
+            _pipes.seedLoop(canvas, w)
             _notifyChanged(canvas)
         end
     end
@@ -8187,12 +8256,13 @@ function _pipes.drawBend(bend)
 end
 
 -- noun: what the menus call a connector on this canvas ("PIPE", "DUCT"), or nil
--- for plain wires.
-function gdsGui_schematic_setPipeConnectors(canvasName, noun)
+-- for plain wires. name (optional): a more specific one for them to use instead.
+function gdsGui_schematic_setPipeConnectors(canvasName, noun, name)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
     canvas.pipeConnectors = noun ~= nil
     canvas.connectorNoun = noun
+    canvas.connectorName = name
 end
 
 -- flowStyle: the current system's medium's own flow table (model/media/*.lua
@@ -8257,12 +8327,17 @@ function gdsGui_schematic_gridUnitsToFrac(canvasName, gridW, gridH)
     return _elementGridFootprintFrac(canvas, gridW, gridH)
 end
 
-function _pipes.noun(canvas)
-    return canvas.connectorNoun or "WIRE"
+-- What the menus call a connector on this canvas, or one from anchor (optional).
+function _pipes.noun(canvas, anchor)
+    return _pipes.anchorLineKind(anchor) or canvas.connectorName or canvas.connectorNoun or "WIRE"
 end
 
-function _pipes.addLabel(canvas)
-    return "ADD " .. _pipes.noun(canvas)
+function _pipes.wireNoun(canvas, w)
+    return _pipes.lineKindOf(canvas, w) or _pipes.noun(canvas)
+end
+
+function _pipes.addLabel(canvas, anchor)
+    return "ADD " .. _pipes.noun(canvas, anchor)
 end
 
 -- The yellow/magenta emphasis around a selected connector. Magenta once the
@@ -9796,6 +9871,7 @@ function _wirePath.branchAt(canvas, w, index)
     local px, py = _toPixel(canvas, point.x, point.y)
     local target = _hitElement(canvas, px, py) or _hitControl(canvas, px, py)
     if not target or target.id == w.fromElementId or target.id == w.toElementId then return false end
+    if _pipes.lineKindOf(canvas, w) or _pipes.anchorLineKind(target) then return false end
     if _wirePath.anchorAtWireLimit(canvas, target.id) then return false end
 
     local points = _wirePath.copy(w)
@@ -9983,7 +10059,8 @@ local function _computeWirePlans(canvas)
             local fromE, toE = _findAnchor(canvas, w.fromElementId), _findAnchor(canvas, w.toElementId)
             if fromE and toE then
                 local segments, legs = _terminals.wireSegments(canvas, w, fromE, toE)
-                plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {} }
+                plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {},
+                    lineKind = _pipes.lineKindOf(canvas, w) }
             end
         end
         return plans, {}
@@ -10003,8 +10080,10 @@ local function _computeWirePlans(canvas)
         local fromE, toE = _findAnchor(canvas, w.fromElementId), _findAnchor(canvas, w.toElementId)
         if fromE and toE then
             local segments, legs = _terminals.wireSegments(canvas, w, fromE, toE)
-            plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {} }
-            for segIdx, seg in ipairs(segments) do
+            local lineKind = _pipes.lineKindOf(canvas, w)
+            plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {}, lineKind = lineKind }
+            -- A line of its own kind never shares a run or hops: it draws over the rest.
+            for segIdx, seg in ipairs(lineKind and {} or segments) do
                 local horiz = (seg[2] == seg[4])
                 local loAbs, hiAbs
                 if horiz then loAbs, hiAbs = math.min(seg[1], seg[3]), math.max(seg[1], seg[3])
@@ -10071,11 +10150,11 @@ local function _computeWirePlans(canvas)
 
     for i = 1, #canvas.wires do
         local pi = plans[canvas.wires[i].id]
-        if pi then
+        if pi and not pi.lineKind then
             for j = i + 1, #canvas.wires do
                 local wj = canvas.wires[j]
                 local pj = plans[wj.id]
-                if pj then
+                if pj and not pj.lineKind then
                     for si, segI in ipairs(pi.segments) do
                         for sj, segJ in ipairs(pj.segments) do
                             local hit, hx, hy = _segmentsCross(segI, segJ)
@@ -10877,6 +10956,62 @@ function _selection.drawConnectorExtras(canvas, plans)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- A line of its own kind (see gdsGui_schematic_setSpriteLineKind): a thin tube
+-- along its path, held by clamps spaced along each straight run. Its sizes are
+-- multiples of a pipe's full width, its shades of the wall gray, per theme.
+_pipes.TUBE = { WIDTH = 0.56, BODY = 0.40, CORE = 0.14, CLAMP_SPACING = 3.4, CLAMP_ALONG = 0.66, CLAMP_ACROSS = 1.36,
+    DARK = { rim = 0.5, body = 1.7, core = 2.2, clamp = 1.35 }, LIGHT = { rim = 0.4, body = 0.75, core = 1.1, clamp = 0.6 } }
+function _pipes.drawTube(canvas, w, plan)
+    local tube, widths = _pipes.TUBE, _pipes.widths(canvas)
+    local full = widths and widths.pipe or _WIRE_WIDTH_PX * canvas.zoom * _pipes.WIDTH_MULT
+    local shades = globApp.themeIsDark == false and tube.LIGHT or tube.DARK
+    local pieces = _pipes.pathPieces(canvas, plan)
+    local _, isHot = _pipes.lineKindOf(canvas, w)
+    local function stroke(width)
+        love.graphics.setLineWidth(full * width)
+        for _, piece in ipairs(pieces) do
+            if piece.len > 0 then _pipes.strokePiece(piece, 0, piece.len) end
+        end
+    end
+    if canvas.selectedWireId == w.id then _pipes.drawSelection(canvas, plan, full * tube.WIDTH) end
+    if isHot and canvas.glow and canvas.glow.active then
+        _glow.capture(function()
+            love.graphics.setColor(1, 0.17, 0.12, 1)
+            stroke(tube.WIDTH * _glow.WIRE_WIDTH)
+        end)
+    end
+    _pipes.setWallColor(shades.rim)
+    stroke(tube.WIDTH)
+    if isHot then love.graphics.setColor(1, 0.17, 0.12, 1) else _pipes.setWallColor(shades.body) end
+    stroke(tube.BODY)
+    if isHot then love.graphics.setColor(1, 0.72, 0.35, 1) else _pipes.setWallColor(shades.core) end
+    stroke(tube.CORE)
+    local rim = full * 0.08
+    for _, piece in ipairs(pieces) do
+        local count = not piece.bend and math.floor(piece.len / (full * tube.CLAMP_SPACING) + 0.35) or 0
+        for i = 1, count do
+            local x, y, dirX = _pipes.pointOnPiece(piece, piece.len * (i - 0.5) / count)
+            local cw, ch = full * tube.CLAMP_ALONG, full * tube.CLAMP_ACROSS
+            if math.abs(dirX) < 0.5 then cw, ch = ch, cw end
+            _pipes.setWallColor(shades.rim)
+            love.graphics.rectangle("fill", x - cw / 2, y - ch / 2, cw, ch, rim, rim)
+            _pipes.setWallColor(shades.clamp)
+            love.graphics.rectangle("fill", x - cw / 2 + rim, y - ch / 2 + rim, cw - rim * 2, ch - rim * 2, rim, rim)
+        end
+    end
+    love.graphics.setLineWidth(1)
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- plans without the lines of their own kind, for the passes that draw pipes.
+function _pipes.ordinaryPlans(plans)
+    local ordinary = {}
+    for id, plan in pairs(plans) do
+        if not plan.lineKind then ordinary[id] = plan end
+    end
+    return ordinary
+end
+
 local function _drawWire(canvas, w, plan, signature)
     if not plan then return end
     local wireWidth = _pipes.fluidWidth(canvas)
@@ -11090,12 +11225,17 @@ end
 -- An anchor with terminals gets one (smaller) reticle per terminal instead,
 -- only the snapped-to terminal (snapTerminal) filled.
 local function _drawOneConnectorTarget(canvas, anchor, snapTarget, snapTerminal)
-    if anchor.id == canvas.wireTool.fromId then return end
+    local kind = _pipes.anchorLineKind(anchor)
+    if kind ~= _pipes.anchorLineKind(_findAnchor(canvas, canvas.wireTool.fromId)) then return end
+    local isStart = anchor.id == canvas.wireTool.fromId
+    if isStart and not (kind and canvas.wireTool.fromTerminal) then return end
     if anchor.terminals then
         local rad = _CONNECTOR_TARGET_RADIUS_PX * canvas.zoom * 0.6
         for i in ipairs(anchor.terminals) do
             local tx, ty = _terminals.point(canvas, anchor, i)
-            if snapTarget and snapTarget.id == anchor.id and snapTerminal == i then
+            if isStart and i == canvas.wireTool.fromTerminal then
+                -- where it's coming from
+            elseif snapTarget and snapTarget.id == anchor.id and snapTerminal == i then
                 love.graphics.setColor(_CONNECTOR_SNAP_COLOR[1], _CONNECTOR_SNAP_COLOR[2], _CONNECTOR_SNAP_COLOR[3], 1)
                 gdsGui_general_drawCircle(tx, ty, rad)
                 love.graphics.setColor(1, 1, 1, 1)
@@ -11260,12 +11400,13 @@ function gdsGui_schematic_draw(pageName)
                 end
                 return visible
             end
+            local pipePlans = _pipes.ordinaryPlans(wirePlans)
             if canvas.pipeConnectors then
-                _pipes.drawAllWalls(canvas, wirePlans, wireBundles, wireVisible, rectVisible)
+                _pipes.drawAllWalls(canvas, pipePlans, wireBundles, wireVisible, rectVisible)
             end
             for _, w in ipairs(canvas.wires) do
                 local plan = wirePlans[w.id]
-                if wireVisible(plan) then _drawWire(canvas, w, plan, signature) end
+                if wireVisible(plan) and not (plan and plan.lineKind) then _drawWire(canvas, w, plan, signature) end
             end
             -- Each bundle zone (see _computeWirePlans) draws as ONE
             -- line with its member wires' own colors, resolved fresh here
@@ -11300,8 +11441,8 @@ function gdsGui_schematic_draw(pageName)
                 -- drawAllStreaks is the STATIC center highlight giving a pipe
                 -- its round-tube look; drawAllFlow (see its own section
                 -- header) is the marching-dash flow cue, unrelated to it.
-                _pipes.drawAllStreaks(canvas, wirePlans, wireBundles, wireVisible, rectVisible)
-                _pipes.drawAllFlow(canvas, wirePlans, wireVisible, signature)
+                _pipes.drawAllStreaks(canvas, pipePlans, wireBundles, wireVisible, rectVisible)
+                _pipes.drawAllFlow(canvas, pipePlans, wireVisible, signature)
             end
             -- Direction arrow (see _pipes.drawDirectionArrow) and leak spray
             -- (see _pipes.drawLeak): drawn in their own pass, after both the
@@ -11320,6 +11461,10 @@ function gdsGui_schematic_draw(pageName)
                         _pipes.drawDirectionArrow(canvas, w, plan)
                     end
                 end
+            end
+            for _, w in ipairs(canvas.wires) do
+                local plan = wirePlans[w.id]
+                if plan and plan.lineKind and wireVisible(plan) then _pipes.drawTube(canvas, w, plan) end
             end
             for _, e in ipairs(canvas.elements) do
                 local ex, ey, ew, eh = _elementFootprintRect(canvas, e)
@@ -11793,7 +11938,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
                 local pickedWire = _hitWire(canvas, x, y)
                 if pickedWire then
                     gdsGui_schematic_openColorPicker(canvas.name, "wire", pickedWire.id,
-                        "COLOR: " .. _pipes.noun(canvas) .. ": " .. pickedWire.id)
+                        "COLOR: " .. _pipes.wireNoun(canvas, pickedWire) .. ": " .. pickedWire.id)
                 else
                     local pickedControl = _hitControl(canvas, x, y)
                     if pickedControl then
@@ -11837,7 +11982,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
             if target and target.componentType == "source" then target = nil end
             -- noPaint: an app-set flag for any item whose color the app
             -- doesn't want taught (e.g. a relay's command wire and switch).
-            if target and target.noPaint then target = nil end
+            if target and (target.noPaint or target.fromElementId and _pipes.lineKindOf(canvas, target)) then target = nil end
             if target then
                 canvas.focusTouchId = touchId
                 canvas.dragKind     = "paint"
@@ -12653,7 +12798,8 @@ function gdsGui_schematic_released(touchId, x, y)
             for _, w in ipairs(canvas.wires) do
                 if (w.fromElementId == anchorId and w.fromTerminal == terminalIndex)
                    or (w.toElementId == anchorId and w.toTerminal == terminalIndex) then
-                    return "THAT TERMINAL ALREADY HAS A " .. _pipes.noun(canvas) .. "."
+                    local noun = _pipes.wireNoun(canvas, w)
+                    return "THAT TERMINAL ALREADY HAS " .. (noun:find("^[AEIOU]") and "AN " or "A ") .. noun .. "."
                 end
             end
             return nil

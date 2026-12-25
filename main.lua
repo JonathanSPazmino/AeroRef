@@ -993,6 +993,27 @@ function _thermalDisc.updateSprites(canvas, attribution)
     end
 end
 
+-- FIRE DETECTOR: the box a sensing loop plugs into, its two ports the plugs on
+-- its top edge. They take only SENSING LOOP lines, never the agent's duct. Which
+-- sprite it shows is its state, set by its pop-up's FIRE/CLEAR button (there's no
+-- temperature model). In a fire its lamp and every loop on it glow.
+_fireDetector = {
+    BODY = "Sprites/element_fireDetector.png",
+    FIRE_BODY = "Sprites/element_fireDetectorFire.png",
+    FIRE_RED = "Sprites/element_fireDetectorFireRed.png",
+    LOOP = "SENSING LOOP",
+    TERMINALS = { { x = -0.25, y = -0.5, exitX = 0, exitY = -1, name = "A" },
+                  { x = 0.25, y = -0.5, exitX = 0, exitY = -1, name = "B" } },
+}
+gdsGui_schematic_setSpriteLineKind(_fireDetector.BODY, _fireDetector.LOOP)
+gdsGui_schematic_setSpriteLineKind(_fireDetector.FIRE_BODY, _fireDetector.LOOP, true)
+gdsGui_schematic_setControlFluidSprite(_fireDetector.BODY, nil, _fireDetector.FIRE_BODY)
+gdsGui_schematic_setElementTrueColorSprite(_fireDetector.FIRE_BODY, _fireDetector.FIRE_RED)
+
+function _fireDetector.isDetector(e)
+    return e.spritePath == _fireDetector.BODY or e.spritePath == _fireDetector.FIRE_BODY
+end
+
 -- What a gauge's screen says for a sensed value like "1850PSI", and whether
 -- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
 function _pressureGauge.reading(sensed)
@@ -1090,7 +1111,9 @@ end
 -- pipeConnectors: this system's connectors draw as pipes with fluid inside
 -- (see schematic_gdsGuiLib.lua's gdsGui_schematic_setPipeConnectors), rather
 -- than as plain wires, and this is what its menus call them: PIPE for a system
--- carrying liquid, DUCT for one carrying gas.
+-- carrying liquid, DUCT for one carrying gas. connectorName: a more specific name
+-- for the menus. loopName: a second connector the ADD menu lists beside it, one
+-- only the elements given that line kind take (see _fireDetector).
 --
 -- Changing an existing item below (its sprite(s), terminals, componentType,
 -- default shape, ...)? Read _convertLegacySchematicSystem's own CHECKLIST
@@ -1576,7 +1599,7 @@ local SCHEMATIC_CATALOG = {
     -- entry's own comment) -- nothing current/fluid/air passes through a
     -- detector, warning light, or test switch the way it does through a
     -- bottle, manifold, or nozzle.
-    { system = "FIRE PROTECTION", pipeConnectors = "DUCT", items = {
+    { system = "FIRE PROTECTION", pipeConnectors = "DUCT", connectorName = "EXTINGUISHER DUCT", loopName = _fireDetector.LOOP, items = {
         -- The extinguishing-agent cylinder itself -- always "there" whenever
         -- placed, same always-on-when-placed role OXYGEN TANK/BLEED AIR
         -- SOURCE play in their own systems. No defaultProperties -- PRESSURE
@@ -1640,9 +1663,10 @@ local SCHEMATIC_CATALOG = {
         -- PRESSURIZATION's own CONTROLLER gives (see that entry's own
         -- comment). defaultProperties = {"ZONE"} notes which protected zone
         -- this particular loop covers (ENG1/ENG2/APU/...), same free-text
-        -- row CONTROLLER's own CABIN ALT/RATE are.
+        -- row CONTROLLER's own CABIN ALT/RATE are. Its pop-up's FIRE button
+        -- sets it off (see _fireDetector).
         { label = "FIRE DETECTOR", abbrev = "FPDT", kind = "element", shapeType = "rect",
-          defaultProperties = {"ZONE"}, gridW = 3, gridH = 2 },
+          spritePath = _fireDetector.BODY, terminals = _fireDetector.TERMINALS, defaultProperties = {"ZONE"}, gridW = 4, gridH = 4 },
         -- Deliberately untagged: an indicator lamp, not a connected/
         -- disconnected flow state -- same reasoning PRESSURIZATION's own
         -- MODE SWITCH gives (see that entry's own comment), and same reason
@@ -3415,6 +3439,21 @@ function _convertLegacySchematicSystem(sys, report)
                 e.w, e.h = e.w * 2, e.h * 2
             end
             bump("updated discharge nozzle(s) and thermal disc(s) to their artwork")
+        end
+        -- Fire detectors saved while they were a plain 3 x 2 box, told apart the
+        -- same way: now 4 x 4 about the same center. One saved with artwork but
+        -- no plugs is given them.
+        if sys.systemType == "FIRE PROTECTION" and e.shapeType == "rect" and not e.terminals
+           and (_fireDetector.isDetector(e) or not e.spritePath and tostring(e.id):find("^FIRE DETECTOR_%d+$")) then
+            if not e.spritePath and e.x and e.y and e.w and e.h then
+                local w, h = e.w * 4 / 3, e.h * 2
+                e.x = math.max(0, math.min(1 - w, e.x - (w - e.w) / 2))
+                e.y = math.max(0, math.min(1 - h, e.y - (h - e.h) / 2))
+                e.w, e.h = w, h
+            end
+            e.spritePath = e.spritePath or _fireDetector.BODY
+            e.terminals = copyPorts(_fireDetector.TERMINALS)
+            bump("updated fire detector(s) to current artwork")
         end
         -- Relief valves saved while they were a 2 x 2 circle, told apart the
         -- same way: now 4 x 4 about the same center, at the default pressure.
@@ -6236,7 +6275,8 @@ local function _openSystemIntoCanvas(systemId, mode)
     _canvasLoadedSystemId = systemId
     schematicRefreshGlow()
     local catalogEntry = sys.systemType and _findCatalogEntryForType(sys.systemType)
-    gdsGui_schematic_setPipeConnectors("mainCanvas", catalogEntry and catalogEntry.pipeConnectors)
+    gdsGui_schematic_setPipeConnectors("mainCanvas", catalogEntry and catalogEntry.pipeConnectors,
+        catalogEntry and catalogEntry.connectorName)
     gdsGui_schematic_setFlowStyle("mainCanvas", _currentMedium().flow)
     gdsGui_schematic_setWaveStyle("mainCanvas", _currentMedium().wave)
     gdsGui_schematic_setNumericPropertyKeys("mainCanvas", _currentMedium().numericPropertyKeys)
@@ -6693,7 +6733,8 @@ local function _openTypeMenu(canvasName, sys, role)
     if role == "path" then
         local canvas = _findSchematicCanvas()
         if canvas and (#canvas.elements + #canvas.controls) > 0 then
-            table.insert(names, "CONNECTOR")
+            table.insert(names, sys.connectorName or "CONNECTOR")
+            if sys.loopName then table.insert(names, sys.loopName) end
         end
     end
     table.insert(names, "RETURN")
@@ -6716,7 +6757,12 @@ function schematicConnectorFromChosen(canvasName, index, optionText)
     -- this one — same two-step order gdsGui_schematic_internal_
     -- onElementEditChosen's own ADD WIRE branch uses.
     gdsGui_schematic_cancelPlacement(canvasName)
-    canvas.pendingWireFromId = fromId
+    local detector = _findSourceEntity(canvas, fromId)
+    if detector and _fireDetector.isDetector(detector) then
+        canvas.pendingWirePortPick = fromId -- which plug first, same as from its own edit menu
+    else
+        canvas.pendingWireFromId = fromId
+    end
 end
 
 -- The catalog entry matching the currently-open system's fixed type, or nil
@@ -6783,7 +6829,9 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
         if _catalogChosenSystem then _openFundamentalsMenu(canvasName, _catalogChosenSystem) end
         return
     end
-    if optionText == "CONNECTOR" then
+    local connectorName = _catalogChosenSystem and _catalogChosenSystem.connectorName or "CONNECTOR"
+    local wantsLoop = _catalogChosenSystem ~= nil and _catalogChosenSystem.loopName == optionText
+    if optionText == connectorName or wantsLoop then
         -- Lets the user pick ANY already-placed element or control as a
         -- wire's starting point, without first having to tap that item's
         -- own body and open its edit menu. Arms the exact same one-shot
@@ -6804,18 +6852,25 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
         _controlMenuIds = {}
         local names = {}
         for _, e in ipairs(canvas.elements) do
-            table.insert(_controlMenuIds, e.id)
-            table.insert(names, e.label or e.id)
+            if _fireDetector.isDetector(e) == wantsLoop then
+                table.insert(_controlMenuIds, e.id)
+                table.insert(names, e.label or e.id)
+            end
+        end
+        if wantsLoop and #names == 0 then
+            gdsGui_schematic_openMenu(canvasName, "PLACE A FIRE DETECTOR FIRST.\nA SENSING LOOP RUNS FROM ITS PLUGS.", {"OK"},
+                "gdsGui_schematic_internal_onPlacementOverlapDismissed", nil)
+            return
         end
         for _, c in ipairs(canvas.controls) do
-            if not c.noAddWire then
+            if not c.noAddWire and not wantsLoop then
                 table.insert(_controlMenuIds, c.id)
                 table.insert(names, c.label or c.id)
             end
         end
         _sortParallelByLabel(names, _controlMenuIds)
         table.insert(names, "RETURN")
-        gdsGui_schematic_openMenu(canvasName, "CONNECTOR FROM:", names, "schematicConnectorFromChosen", nil)
+        gdsGui_schematic_openMenu(canvasName, optionText .. " FROM:", names, "schematicConnectorFromChosen", nil)
         return
     end
     -- Matched by label, not index — _openTypeMenu's own list is filtered
@@ -9947,6 +10002,28 @@ function _thermalDisc.controlRows(entity)
     return { discRow, button }
 end
 
+-- A fire detector's control-mode pop-up: what it senses, and one button that
+-- starts or clears a fire in its zone.
+function _fireDetector.controlRows(entity)
+    local stateRow = { key = "elementControlDetector", label = "SENSING", target = "derived", value = "" }
+    local button = { key = "elementControlDetectorButton", label = "", target = "derived", value = "",
+        choices = { "" }, buttonColors = { {} } }
+    local function show()
+        local isFire = entity.spritePath == _fireDetector.FIRE_BODY
+        stateRow.value = isFire and "FIRE" or "NORMAL"
+        button.choices[1] = isFire and "CLEAR" or "FIRE"
+        button.buttonColors[1] = isFire and { 0.15, 0.7, 0.3, 1 } or { 0.8, 0.15, 0.15, 1 }
+    end
+    button.onChange = function()
+        button.value = ""
+        entity.spritePath = entity.spritePath == _fireDetector.FIRE_BODY and _fireDetector.BODY or _fireDetector.FIRE_BODY
+        show()
+        _requestSchematicSave()
+    end
+    show()
+    return { stateRow, button }
+end
+
 function love.update(dt)
     -- IMPORT's native document picker (schematicHomeImportPressed) is
     -- asynchronous -- the user picks a file on their own schedule, in a
@@ -12550,6 +12627,7 @@ function schematicElementStatusText(canvasName, elementId)
     if entity and entity.spritePath == _fireBottle.BODY and entity.fillPercent == 0 then return "EMPTY" end
     if entity and entity.spritePath == _thermalDisc.VENTING_BODY then return "VENTING" .. (voltage and ("  " .. voltage) or "") end
     if entity and entity.spritePath == _thermalDisc.BLOWN_BODY then return "BLOWN" end
+    if entity and entity.spritePath == _fireDetector.FIRE_BODY then return "FIRE" end
     if entity and entity.spritePath == _regulator.BODY then
         local set = _regulator.setPsi(entity)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
@@ -12680,7 +12758,7 @@ end
 
 -- gdsGui_schematic_openElementControlRows' own callback (registered once
 -- in love.load() via gdsGui_schematic_setElementControlRowsCallback): a
--- fluid tank's, regulator's, fire bottle's or thermal disc's control-mode quick view -- nil for anything else, so
+-- fluid tank's, regulator's, fire bottle's, thermal disc's or fire detector's control-mode quick view -- nil for anything else, so
 -- tapping a plain valve/manifold/check-valve in control mode still does
 -- nothing, same as today. Unlike _tankRows' own LEVEL/QUANTITY rows
 -- (design mode's PROPERTIES menu, only actually applied if/when SAVE is
@@ -12712,6 +12790,7 @@ function _elementControlRows(canvasName, elementId)
     end
     if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
+    if entity and _fireDetector.isDetector(entity) then return _fireDetector.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     local capacity = tonumber(entity.tankMaxCapacity)
     if not capacity or capacity <= 0 then return nil end
@@ -15368,6 +15447,91 @@ function schematicThermalDiscTest()
     return 1
 end
 
+-- A fire detector saved as a box converts once, about the same center, keeping
+-- its ZONE, and its pop-up's button starts a fire and then clears it.
+function schematicFireDetectorTest()
+    local item = _demoCatalogItem("FIRE PROTECTION", "FIRE DETECTOR")
+    if not item or item.spritePath ~= _fireDetector.BODY then return -1 end
+    local det = { id = "FIRE DETECTOR_1", shapeType = "rect", x = 0.2, y = 0.4, w = 0.06, h = 0.02,
+        properties = { { key = "ZONE", value = "ENG1" } } }
+    local sys = { systemType = "FIRE PROTECTION", wires = {}, controls = {}, elements = { det } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if det.spritePath ~= _fireDetector.BODY or #det.terminals ~= 2 or det.properties[1].value ~= "ENG1" then return -2 end
+    if math.abs(det.w - 0.08) > 1e-9 or math.abs(det.h - 0.04) > 1e-9
+       or math.abs(det.x - 0.19) > 1e-9 or math.abs(det.y - 0.39) > 1e-9 then return -3 end
+    local requestSave = _requestSchematicSave
+    _requestSchematicSave = function() end
+    local rows = _fireDetector.controlRows(det)
+    rows[2].onChange()
+    local fireBody, fireText, fireButton = det.spritePath, rows[1].value, rows[2].choices[1]
+    rows[2].onChange()
+    _requestSchematicSave = requestSave
+    if fireBody ~= _fireDetector.FIRE_BODY or fireText ~= "FIRE" or fireButton ~= "CLEAR" then return -4 end
+    if det.spritePath ~= _fireDetector.BODY or rows[1].value ~= "NORMAL" then return -5 end
+    for _, path in ipairs({ _fireDetector.BODY, _fireDetector.FIRE_BODY, _fireDetector.FIRE_RED }) do
+        if not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
+-- A sensing loop is drawn like any connector, plug to plug on one detector, with
+-- a path to edit; a duct can't take a plug nor a loop a duct's element, and a
+-- loop feeds nothing and glows only in a fire.
+function schematicSensingLoopTest()
+    local canvas, _, restore = _reshapeTestSetup("unitTestCanvasSensingLoop")
+    local name, result = canvas.name, 1
+    gdsGui_schematic_setPipeConnectors(name, "DUCT", "EXTINGUISHER DUCT")
+    local u, v = gdsGui_schematic_gridUnitsToFrac(name, 1, 1)
+    gdsGui_schematic_addElement(name, "det", "rect", 10 * u, 14 * v, 4 * u, 4 * v, "D", nil, nil, 0, _fireDetector.BODY, nil, _fireDetector.TERMINALS)
+    gdsGui_schematic_addElement(name, "det2", "rect", 20 * u, 14 * v, 4 * u, 4 * v, "D2", nil, nil, 0, _fireDetector.BODY, nil, _fireDetector.TERMINALS)
+    local tank, det = canvas.elements[1], canvas.elements[2]
+    local function px(x, y) return canvas.x + canvas.panX + x * u * canvas.contentW * canvas.zoom, canvas.y + canvas.panY + y * v * canvas.contentH * canvas.zoom end
+    local function choose(id, option)
+        canvas._elementEditTargetId = id
+        gdsGui_schematic_internal_onElementEditChosen(name, nil, option)
+    end
+    local function drag(x1, y1, x2, y2)
+        local ax, ay = px(x1, y1)
+        local bx, by = px(x2, y2)
+        gdsGui_schematic_pressed("t", ax, ay)
+        gdsGui_schematic_moved("t", bx, by)
+        gdsGui_schematic_released("t", bx, by)
+        canvas.menu = nil
+    end
+    choose("tank", "ADD EXTINGUISHER DUCT") -- a duct onto a plug: refused
+    if canvas.pendingWireFromId ~= "tank" then result = -1 end
+    drag(1, 1, 11, 14)
+    if #canvas.wires ~= 0 then result = -2 end
+    choose("det", "ADD SENSING LOOP") -- a loop onto the tank: refused
+    if canvas.pendingWirePortPick ~= "det" then result = -3 end
+    drag(11, 14, 1, 1)
+    if #canvas.wires ~= 0 then result = -4 end
+    choose("det", "ADD SENSING LOOP") -- plug A back to plug B
+    drag(11, 14, 13, 14)
+    local w = canvas.wires[1]
+    if not w or w.fromElementId ~= "det" or w.toElementId ~= "det" or w.fromTerminal ~= 1 or w.toTerminal ~= 2
+       or not w.waypoints or #w.waypoints ~= 6 then
+        restore()
+        return result == 1 and -5 or result
+    end
+    choose("det", "ADD SENSING LOOP") -- a plug that's taken: refused
+    drag(11, 14, 21, 14)
+    if #canvas.wires ~= 1 then result = -6 end
+    w.waypoints = { { x = 0.5, y = 0.5 } }
+    canvas._wireEditTargetId = w.id
+    gdsGui_schematic_internal_onWireEditChosen(name, nil, "RESET PATH")
+    if not w.waypoints or #w.waypoints ~= 6 then result = -7 end
+    local kind, isHot = gdsGui_schematic_wireLineKind(name, w.id)
+    if kind ~= "SENSING LOOP" or isHot then result = -8 end
+    det.spritePath = _fireDetector.FIRE_BODY
+    kind, isHot = gdsGui_schematic_wireLineKind(name, w.id)
+    if kind ~= "SENSING LOOP" or not isHot then result = -9 end
+    local graph = ModelGraph.buildGraph(canvas.elements, canvas.controls, canvas.wires, { [tank.id] = "source" }, {})
+    if #graph.edges ~= 0 then result = -10 end
+    restore()
+    return result
+end
+
 -- A discharge nozzle saved as a circle converts once, about the same center, and sprays only while a source reaches it.
 function schematicDischargeNozzleTest()
     local item = _demoCatalogItem("FIRE PROTECTION", "DISCHARGE NOZZLE")
@@ -17282,6 +17446,16 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicThermalDisc_blowsOnOverheat",
         ["funcName"]={"schematicThermalDiscTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicFireDetector_sensesFire",
+        ["funcName"]={"schematicFireDetectorTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicSensingLoop_drawnBetweenPlugsOnly",
+        ["funcName"]={"schematicSensingLoopTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
