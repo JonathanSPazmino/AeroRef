@@ -1030,15 +1030,35 @@ function _fireLight.isLight(e)
     return e.spritePath == _fireLight.BODY or e.spritePath == _fireLight.ON_BODY
 end
 
-function _fireLight.isLinked(light, detectorId)
-    if not light.linkedDetectors then return true end
-    for _, id in ipairs(light.linkedDetectors) do
-        if id == detectorId then return true end
+-- TEST SWITCH: a push-to-test button. At TEST it lights the fire warning lights
+-- it's linked to, whatever their detectors sense; the detectors don't change.
+-- Linked like a light is to its detectors, in c.linkedLights.
+_fireLight.SWITCH = { "Sprites/control_testSwitch.png", "Sprites/control_testSwitchOn.png" }
+gdsGui_schematic_setControlFluidSprite(_fireLight.SWITCH[1], nil, _fireLight.SWITCH[2])
+gdsGui_schematic_setElementTrueColorSprite(_fireLight.SWITCH[2], "Sprites/control_testSwitchOnAmber.png")
+
+function _fireLight.isSwitch(c)
+    return c.spritePaths ~= nil and c.spritePaths[1] == _fireLight.SWITCH[1]
+end
+
+-- For a light or a test switch: the field its links are in, and what tells the
+-- elements it can be linked to. nil for anything else.
+function _fireLight.linkKind(entity)
+    if _fireLight.isLight(entity) then return "linkedDetectors", _fireDetector.isDetector end
+    if _fireLight.isSwitch(entity) then return "linkedLights", _fireLight.isLight end
+end
+
+function _fireLight.isLinked(entity, targetId)
+    local links = entity[(_fireLight.linkKind(entity))]
+    if not links then return true end
+    for _, id in ipairs(links) do
+        if id == targetId then return true end
     end
     return false
 end
 
--- Lights each light on canvas that has a linked detector sensing a fire.
+-- Lights each light on canvas that has a linked detector sensing a fire, or is
+-- linked to a switch at TEST.
 function _fireLight.update(canvas)
     for _, light in ipairs(canvas.elements) do
         if _fireLight.isLight(light) then
@@ -1046,37 +1066,44 @@ function _fireLight.update(canvas)
             for _, d in ipairs(canvas.elements) do
                 if d.spritePath == _fireDetector.FIRE_BODY and _fireLight.isLinked(light, d.id) then isOn = true end
             end
+            for _, c in ipairs(canvas.controls) do
+                if _fireLight.isSwitch(c) and c.detentIndex == 1 and _fireLight.isLinked(c, light.id) then isOn = true end
+            end
             light.spritePath = isOn and _fireLight.ON_BODY or _fireLight.BODY
         end
     end
 end
 
--- The PROPERTIES menu's list: every detector on the canvas, linked or not.
-function _fireLight.linkRows(canvas, light)
+-- The PROPERTIES menu's list: everything on the canvas that entity can be
+-- linked to, linked or not.
+function _fireLight.linkRows(canvas, entity)
     local rows = {}
-    for _, d in ipairs(canvas.elements) do
-        if _fireDetector.isDetector(d) then
-            table.insert(rows, { key = d.id, label = d.label or d.id, target = "detectorLink",
-                choices = { "LINKED", "UNLINKED" }, value = _fireLight.isLinked(light, d.id) and "LINKED" or "UNLINKED" })
+    local _, isTarget = _fireLight.linkKind(entity)
+    for _, e in ipairs(canvas.elements) do
+        if isTarget(e) then
+            table.insert(rows, { key = e.id, label = e.label or e.id, target = "fireLink",
+                choices = { "LINKED", "UNLINKED" }, value = _fireLight.isLinked(entity, e.id) and "LINKED" or "UNLINKED" })
         end
     end
     if #rows == 0 then
-        rows[1] = { key = "__noDetectors", label = "FIRE DETECTORS", target = "derived", choices = { "NONE PLACED" }, value = "" }
+        rows[1] = { key = "__noLinks", label = _fireLight.isLight(entity) and "FIRE DETECTORS" or "WARNING LIGHTS",
+            target = "derived", choices = { "NONE PLACED" }, value = "" }
     end
     return rows
 end
 
--- Links or unlinks one detector, dropping any that are gone from the canvas.
-function _fireLight.setLink(canvas, light, detectorId, isLinked)
+-- Links or unlinks one of them, dropping any that are gone from the canvas.
+function _fireLight.setLink(canvas, entity, targetId, isLinked)
     local ids, isAll = {}, true
-    for _, d in ipairs(canvas.elements) do
-        if _fireDetector.isDetector(d) then
-            local keep = _fireLight.isLinked(light, d.id)
-            if d.id == detectorId then keep = isLinked end
-            if keep then table.insert(ids, d.id) else isAll = false end
+    local field, isTarget = _fireLight.linkKind(entity)
+    for _, e in ipairs(canvas.elements) do
+        if isTarget(e) then
+            local keep = _fireLight.isLinked(entity, e.id)
+            if e.id == targetId then keep = isLinked end
+            if keep then table.insert(ids, e.id) else isAll = false end
         end
     end
-    light.linkedDetectors = not isAll and ids or nil
+    entity[field] = not isAll and ids or nil
     _fireLight.update(canvas)
 end
 
@@ -1740,7 +1767,8 @@ local SCHEMATIC_CATALOG = {
           spritePath = _fireLight.BODY, gridW = 4, gridH = 4 },
         -- Deliberately untagged, same reasoning FIRE WARNING LIGHT just
         -- above gives -- a system self-test button, not a flow node.
-        { label = "TEST SWITCH", abbrev = "FPTS", kind = "control", presets = { {"OFF", "TEST"} }, gridSize = 2 },
+        { label = "TEST SWITCH", abbrev = "FPTS", kind = "control", presets = { {"OFF", "TEST"} },
+          spritePaths = _fireLight.SWITCH, gridSize = 4 },
     }},
     -- The engine's own oil circuit -- a liquid PIPE system like HYDRAULIC/
     -- FUEL (OIL TANK -> OIL PUMP -> OIL FILTER/OIL COOLER -> OIL MANIFOLD ->
@@ -2192,7 +2220,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 17
+_DEMO_AIRCRAFT_REVISION = 18
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2437,7 +2465,7 @@ function _buildDemoCatalogSystem(catalogEntry)
                 table.insert(sys.controls, {
                     id = label .. "_1", label = item.abbrev .. "_1", x = toX(centerUnits), y = toY(18),
                     positions = copyList(item.presets[1]), numDetents = 2, detentIndex = 0,
-                    componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
+                    spritePaths = copyList(item.spritePaths), componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
                     radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
                 })
             end
@@ -3685,6 +3713,16 @@ function _convertLegacySchematicSystem(sys, report)
             end
             sys.snapshots = kept
             bump("updated fire warning light(s) to light with their detectors")
+        end
+    end
+
+    -- Fire test switches saved while they were a plain knob, told apart by the id
+    -- the catalog gave them: twice the size about the same center.
+    for _, c in ipairs(sys.controls) do
+        if sys.systemType == "FIRE PROTECTION" and not c.spritePaths and tostring(c.id):find("^TEST SWITCH_%d+$") then
+            c.spritePaths = { _fireLight.SWITCH[1], _fireLight.SWITCH[2] }
+            c.radiusScale = (c.radiusScale or 1) * 2
+            bump("updated fire test switch(es) to push-to-test artwork")
         end
     end
 
@@ -6386,6 +6424,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             ctrl.voltage = c.voltage
             ctrl.poweredColor = _deepCopyTable(c.poweredColor)
             ctrl.relayOf = c.relayOf
+            ctrl.linkedLights = _deepCopyTable(c.linkedLights)
         end
     end
     for _, w in ipairs(sys.wires or {}) do
@@ -10103,10 +10142,8 @@ function _fireBottle.controlRows(canvas, entity)
             tostring(_fireBottle.psi(entity) or 0), _currentMedium().magnitudeUnit or "PSI")
     end
     _fireBottle.refreshRows = show
-    local rechargeRow = { key = "elementControlRecharge", label = "", target = "derived", value = "",
-        choices = { "RECHARGE" }, buttonColors = { { 0.15, 0.7, 0.3, 1 } } }
+    local rechargeRow = { key = "elementControlRecharge", choices = { "RECHARGE" } }
     rechargeRow.onChange = function()
-        rechargeRow.value = ""
         local before = entity.fillPercent
         entity.fillPercent = 100
         _applySolvedColorsToCurrentCombination() -- also finds whether it has a way out
@@ -10117,6 +10154,7 @@ function _fireBottle.controlRows(canvas, entity)
         end
         show(isVenting and (isVenting == "disc" and "REPLACE DISC" or "RE-ARM FIRST") or nil)
         _requestSchematicSave()
+        return not isVenting
     end
     show()
     return { chargeRow, rechargeRow }
@@ -10127,21 +10165,19 @@ end
 -- the agent is gone.
 function _thermalDisc.controlRows(entity)
     local discRow = { key = "elementControlDisc", label = "DISC", target = "derived", value = "" }
-    local button = { key = "elementControlDiscButton", label = "", target = "derived", value = "",
-        choices = { "" }, buttonColors = { {} } }
+    local button = { key = "elementControlDiscButton", choices = { "" } }
     local function show(note)
         discRow.value = note or (not entity.discBlown and "IN PLACE")
             or (entity.spritePath == _thermalDisc.VENTING_BODY and "VENTING") or "BLOWN"
         button.choices[1] = entity.discBlown and "REPLACE DISC" or "OVERHEAT"
-        button.buttonColors[1] = entity.discBlown and { 0.15, 0.7, 0.3, 1 } or { 0.8, 0.15, 0.15, 1 }
+        button.isDestructive = not entity.discBlown
     end
     _fireBottle.refreshRows = show
     button.onChange = function()
-        button.value = ""
-        if entity.spritePath == _thermalDisc.VENTING_BODY then return end
+        if entity.spritePath == _thermalDisc.VENTING_BODY then return false end
         if not entity.discBlown and entity.fluidHidden then
             show("NO PRESSURE")
-            return
+            return false
         end
         entity.discBlown = not entity.discBlown or nil
         _applySolvedColorsToCurrentCombination()
@@ -10156,16 +10192,14 @@ end
 -- starts or clears a fire in its zone.
 function _fireDetector.controlRows(entity)
     local stateRow = { key = "elementControlDetector", label = "SENSING", target = "derived", value = "" }
-    local button = { key = "elementControlDetectorButton", label = "", target = "derived", value = "",
-        choices = { "" }, buttonColors = { {} } }
+    local button = { key = "elementControlDetectorButton", choices = { "" } }
     local function show()
         local isFire = entity.spritePath == _fireDetector.FIRE_BODY
         stateRow.value = isFire and "FIRE" or "NORMAL"
         button.choices[1] = isFire and "CLEAR" or "FIRE"
-        button.buttonColors[1] = isFire and { 0.15, 0.7, 0.3, 1 } or { 0.8, 0.15, 0.15, 1 }
+        button.isDestructive = not isFire
     end
     button.onChange = function()
-        button.value = ""
         entity.spritePath = entity.spritePath == _fireDetector.FIRE_BODY and _fireDetector.BODY or _fireDetector.FIRE_BODY
         local canvas = _findSchematicCanvas()
         if canvas then _fireLight.update(canvas) end
@@ -13096,7 +13130,7 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
     end
     if entity.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(entity)) end
     if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
-    if _fireLight.isLight(entity) then
+    if _fireLight.linkKind(entity) then
         for _, r in ipairs(_fireLight.linkRows(canvas, entity)) do table.insert(rows, r) end
     end
     if entity.spritePath == _BUS_SPRITE_PATH then
@@ -13126,15 +13160,15 @@ end
 
 -- canvas.elementPropertiesRowSaved hook: fired once per saved row whose
 -- target the library itself doesn't know how to write (i.e. not "field"):
--- a fire warning light's detector links, and the POWERED COLOR row above.
+-- a fire warning light's or test switch's links, and the POWERED COLOR row above.
 -- For that one, stores the picked color on this one source, leaving every other source
 -- alone, then resolves/saves same as every other color-registration path
 -- here.
 function schematicElementPropertiesRowSaved(canvasName, elementId, row)
     local canvas = _findSchematicCanvas()
     local entity = canvas and _findSourceEntity(canvas, elementId)
-    if row.target == "detectorLink" then
-        if entity then _fireLight.setLink(canvas, entity, row.key, row.value == "LINKED") end
+    if row.target == "fireLink" then
+        if entity and _fireLight.linkKind(entity) then _fireLight.setLink(canvas, entity, row.key, row.value == "LINKED") end
         return
     end
     if row.target ~= "voltageColor" then return end
@@ -15669,7 +15703,7 @@ function schematicFireWarningLightTest()
     if sys.snapshots["V_1=1"] ~= offSnap or sys.snapshots["V_1=0"] ~= onSnap or offSnap.controls[id] then return -4 end
 
     local a, b = { id = "a", label = "A", spritePath = _fireDetector.BODY }, { id = "b", label = "B", spritePath = _fireDetector.BODY }
-    local canvas = { elements = { light, a, b } }
+    local canvas = { elements = { light, a, b }, controls = {} }
     local function litBy(detector)
         detector.spritePath = _fireDetector.FIRE_BODY
         _fireLight.update(canvas)
@@ -15693,6 +15727,75 @@ function schematicFireWarningLightTest()
         if not love.filesystem.getInfo(path) then return -11 end
     end
     return 1
+end
+
+-- A fire test switch saved as a plain knob converts once, and at TEST lights
+-- every light until it's linked to only some, leaving the detectors alone.
+function schematicFireTestSwitchTest()
+    local item = _demoCatalogItem("FIRE PROTECTION", "TEST SWITCH")
+    if not item or item.spritePaths ~= _fireLight.SWITCH then return -1 end
+    local switch = { id = "TEST SWITCH_1", label = "FPTS", x = 0.5, y = 0.5, detentIndex = 0, radiusScale = 0.2 }
+    local sys = { systemType = "FIRE PROTECTION", wires = {}, elements = {}, controls = { switch } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if not _fireLight.isSwitch(switch) or math.abs(switch.radiusScale - 0.4) > 1e-9 then return -2 end
+    local a, b = { id = "a", label = "A", spritePath = _fireLight.BODY }, { id = "b", label = "B", spritePath = _fireLight.BODY }
+    local det = { id = "d", spritePath = _fireDetector.BODY }
+    local canvas = { elements = { a, b, det }, controls = { switch } }
+    local function lit(detent)
+        switch.detentIndex = detent
+        _fireLight.update(canvas)
+        return (a.spritePath == _fireLight.ON_BODY and "A" or "") .. (b.spritePath == _fireLight.ON_BODY and "B" or "")
+    end
+    if lit(0) ~= "" or lit(1) ~= "AB" or det.spritePath ~= _fireDetector.BODY then return -3 end
+    _fireLight.setLink(canvas, switch, "a", false)
+    local rows = _fireLight.linkRows(canvas, switch)
+    if #rows ~= 2 or rows[1].value ~= "UNLINKED" or rows[2].value ~= "LINKED" then return -4 end
+    if lit(1) ~= "B" or lit(0) ~= "" then return -5 end
+    det.spritePath = _fireDetector.FIRE_BODY -- a fire still lights both
+    if lit(0) ~= "AB" then return -6 end
+    for _, path in ipairs({ _fireLight.SWITCH[1], _fireLight.SWITCH[2], "Sprites/control_testSwitchOnAmber.png" }) do
+        if not love.filesystem.getInfo(path) then return -7 end
+    end
+    return 1
+end
+
+-- An element's control-mode sheet: a slider sets its row live and leaves it
+-- open, a readout does nothing, and a button closes it unless it was refused.
+function schematicElementControlSheetTest()
+    local canvas, tank, restore = _reshapeTestSetup("unitTestCanvasControlSheet")
+    local name, isRefused, taps, result = canvas.name, true, 0, 1
+    local level = { label = "LEVEL", value = "50", slider = { min = 0, max = 100, unit = "%", format = "%.0f" } }
+    local button = { choices = { "FIRE" }, onChange = function() taps = taps + 1 return not isRefused end }
+    _elementControlSheetTestRows = function() return { { label = "SENSING", value = "NORMAL" }, level, button } end
+    gdsGui_schematic_setElementControlRowsCallback(name, "_elementControlSheetTestRows")
+    local function at(rowIndex, frac)
+        local layout = _actionSheet.layout(canvas, canvas.menu)
+        local row = layout.rows[rowIndex]
+        return layout.x + layout.w * frac, row.y + row.h - 10
+    end
+    local function tap(x, y)
+        gdsGui_schematic_pressed("t", x, y)
+        gdsGui_schematic_released("t", x, y)
+    end
+    gdsGui_schematic_openElementControlRows(name, tank.id)
+    if not canvas.menu or canvas.menu.propertyGrid or not canvas.menu.sheetRows then result = -1 end
+    local x, y = at(2, 0.5)
+    gdsGui_schematic_pressed("t", x, y)
+    gdsGui_schematic_moved("t", (at(2, 1)), y)
+    if level.value ~= "100" then result = -2 end
+    gdsGui_schematic_moved("t", (at(2, 0)), y)
+    gdsGui_schematic_released("t", x, y)
+    if level.value ~= "0" or not canvas.menu then result = -3 end
+    tap(at(1, 0.5))
+    if not canvas.menu or taps ~= 0 then result = -4 end
+    tap(at(3, 0.5))
+    if not canvas.menu or taps ~= 1 then result = -5 end
+    isRefused = false
+    tap(at(3, 0.5))
+    if canvas.menu or taps ~= 2 or canvas.selectedElementId then result = -6 end
+    _elementControlSheetTestRows = nil
+    restore()
+    return result
 end
 
 -- A sensing loop is drawn like any connector, plug to plug on one detector, with
@@ -17677,6 +17780,16 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicFireWarningLight_followsLinkedDetectors",
         ["funcName"]={"schematicFireWarningLightTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicFireTestSwitch_lightsLinkedLights",
+        ["funcName"]={"schematicFireTestSwitchTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicElementControlSheet_iosRows",
+        ["funcName"]={"schematicElementControlSheetTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

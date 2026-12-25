@@ -3075,7 +3075,7 @@ function _pipes.fluidTopCut(e)
     return range.bottom - (range.bottom - range.top) * percent / 100
 end
 
--- Pairs an element's body sprite (one given to setControlFluidSprite above)
+-- Pairs an element's or control's body sprite (one given to setControlFluidSprite above)
 -- with a sprite drawn OVER it in its own colors, untinted — for a marking that
 -- must keep them whatever the flow or theme, e.g. a medical cross.
 _pipes.trueColorSprites = {}
@@ -3674,6 +3674,90 @@ function _actionSheet.fill(x, y, w, h, roundTop, roundBottom)
     if not roundBottom then love.graphics.rectangle("fill", x, y + h - r, w, r) end
 end
 
+-- Rows of a sheet opened with menu.sheetRows (see
+-- gdsGui_schematic_openElementControlRows), three kinds: a slider (row.slider),
+-- a button (row.choices, its label the only one), and otherwise a readout.
+_actionSheet.PAD_PX = 16
+_actionSheet.SLIDER_EXTRA_H = 26 -- a slider row's height over an ordinary row's
+_actionSheet.KNOB_R = 11
+
+function _actionSheet.hasSlider(menu)
+    for _, row in ipairs(menu.sheetRows) do if row.slider then return true end end
+    return false
+end
+
+-- Sets the slider row being dragged from a touch at pixel x, in whole steps.
+function _actionSheet.dragSlider(owner, menu, px)
+    local row, layout = menu.sheetRows[menu._sliderRow], _actionSheet.layout(owner, menu)
+    local inset = _actionSheet.PAD_PX + _actionSheet.KNOB_R
+    local t = math.max(0, math.min(1, (px - layout.x - inset) / (layout.w - 2 * inset)))
+    row.value = tostring(math.floor(row.slider.min + t * (row.slider.max - row.slider.min) + 0.5))
+    if row.onChange then row.onChange() end
+end
+
+-- What a press on row index does at once: grabs a slider by its track. Returns
+-- whether the row can be tapped (a button).
+function _actionSheet.pressRow(owner, menu, index, px, py)
+    local row = menu.sheetRows[index]
+    if row.slider then
+        for _, r in ipairs(_actionSheet.layout(owner, menu).rows) do
+            if r.index == index and py >= r.y + r.h / 2 - 6 then
+                menu._sliderRow = index
+                _actionSheet.dragSlider(owner, menu, px)
+            end
+        end
+    end
+    return row.choices ~= nil
+end
+
+function _actionSheet.move(owner, touchId, px)
+    local menu = owner.menu
+    if menu._sliderRow and menu._pressedTouchId == touchId then _actionSheet.dragSlider(owner, menu, px) end
+end
+
+-- A button closes the sheet, unless its onChange returns false: it was refused,
+-- and a readout above it now says why.
+function _actionSheet.tapButton(owner, menu, index)
+    gdsGui_haptics_feedback("selection")
+    local row = menu.sheetRows[index]
+    if row.onChange and row.onChange() == false then return end
+    owner.menu = nil
+    if menu.onCancel and _G[menu.onCancel] then _G[menu.onCancel](owner.name) end
+end
+
+function _actionSheet.drawSheetRow(x, w, y, h, row, palette)
+    local font = love.graphics.getFont()
+    local fh, pad = font:getHeight(), _actionSheet.PAD_PX
+    if row.choices then
+        love.graphics.setColor(row.isDestructive and palette.destructive or palette.action)
+        love.graphics.printf(row.choices[1], x, y + (h - fh) / 2, w, "center")
+        return
+    end
+    local value = row.value or ""
+    if row.slider then
+        value = string.format(row.slider.format or "%s", tonumber(value) or 0) .. " " .. (row.slider.unit or "")
+    end
+    local textY = row.slider and y + 10 or y + (h - fh) / 2
+    love.graphics.setColor(palette.text)
+    love.graphics.print(row.label, x + pad, textY)
+    -- A value too long for the space beside its label shrinks to fit it.
+    local room = w - 2 * pad - font:getWidth(row.label) - 10
+    local fit = math.min(1, room / math.max(1, font:getWidth(value)))
+    love.graphics.setColor(palette.title)
+    love.graphics.print(value, x + w - pad - font:getWidth(value) * fit, textY + fh * (1 - fit) / 2, 0, fit, fit)
+    if not row.slider then return end
+    local r = _actionSheet.KNOB_R
+    local t = ((tonumber(row.value) or row.slider.min) - row.slider.min) / math.max(1e-9, row.slider.max - row.slider.min)
+    local trackY, knobX = y + h - r - 10, x + pad + r + math.max(0, math.min(1, t)) * (w - 2 * (pad + r))
+    love.graphics.setColor(palette.separator)
+    love.graphics.rectangle("fill", x + pad, trackY - 2, w - 2 * pad, 4, 2, 2)
+    love.graphics.setColor(palette.action)
+    love.graphics.rectangle("fill", x + pad, trackY - 2, knobX - x - pad, 4, 2, 2)
+    gdsGui_general_drawShadow(knobX - r, trackY - r, 2 * r, 2 * r, r, 0, 1, 4, 0.3)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.circle("fill", knobX, trackY, r)
+end
+
 -- Generalized over any owner with .x/.y/.w/.h (schematic canvas or gallery)
 -- so both widget types can share one modal-menu implementation below.
 -- A menu is normally a plain vertical list of text rows (menu.options). When
@@ -3706,7 +3790,10 @@ local function _menuGeometry(owner, menu)
     local firstRow, lastRow = 1, n
     if menu.isSwatchPicker then firstRow = #menu.swatchColors + 1 end
     local cancel
-    if sheet and n >= 2 then
+    if menu.sheetRows then
+        -- A sheet with a slider has already applied whatever it was dragged to.
+        cancel = { hit = "cancel", text = _actionSheet.hasSlider(menu) and "DONE" or _actionSheet.CANCEL_TEXT }
+    elseif sheet and n >= 2 then
         if _actionSheet.isExitOption(menu.options[n]) and not (menu.confirmRows and menu.confirmRows[n]) then
             cancel = { hit = n, text = menu.options[n] }
             lastRow = n - 1
@@ -3720,7 +3807,11 @@ local function _menuGeometry(owner, menu)
     local swatchH = menu.isSwatchPicker and _SWATCH_ROW_H_PX or 0
     local rowCount = lastRow - firstRow + 1
     local rowH = sheet and _actionSheet.ROW_H_PX or _MENU_ROW_H
-    local function totalFor(h) return titleH + swatchH + rowCount * h + (cancel and (_actionSheet.GAP_PX + h) or 0) end
+    local extraH = 0 -- what slider rows need over an ordinary row
+    for _, row in ipairs(menu.sheetRows or {}) do
+        if row.slider then extraH = extraH + _actionSheet.SLIDER_EXTRA_H end
+    end
+    local function totalFor(h) return titleH + swatchH + rowCount * h + extraH + (cancel and (_actionSheet.GAP_PX + h) or 0) end
     if sheet and totalFor(rowH) > oH - 2 * M then rowH = _MENU_ROW_H end
     -- Still too tall: the separate CANCEL button goes (a tap outside still
     -- cancels, and a trailing CANCEL/RETURN goes back to being its last row).
@@ -3739,6 +3830,7 @@ local function _menuGeometry(owner, menu)
     local rowHeights, rowHSum = {}, 0
     for i = firstRow, lastRow do
         local h = _wrappedBlockHeight(menu.toggleStates and toggleTextW or w, menu.options[i], rowH, 16)
+        if menu.sheetRows and menu.sheetRows[i].slider then h = rowH + _actionSheet.SLIDER_EXTRA_H end
         rowHeights[i] = h
         rowHSum = rowHSum + h
     end
@@ -3795,6 +3887,8 @@ local function _menuGeometry(owner, menu)
     return layout
 end
 
+_actionSheet.layout = _menuGeometry -- for the sheet-row helpers above it, and tests
+
 -- Geometry of one swatch square in a swatch-picker row, by 1-based index.
 local function _swatchRect(mx, mw, count, index)
     local totalGap = _SWATCH_GAP_PX * (count + 1)
@@ -3848,6 +3942,10 @@ local function _handleMenuPress(owner, touchId, px, py)
     end
     owner.menu._pressedHit     = _menuRowAt(owner, owner.menu, px, py)
     owner.menu._pressedTouchId = touchId
+    if owner.menu.sheetRows and type(owner.menu._pressedHit) == "number"
+       and not _actionSheet.pressRow(owner, owner.menu, owner.menu._pressedHit, px, py) then
+        owner.menu._pressedHit = nil
+    end
     -- Fresh press, fresh hold timer — see _pollMenuHoldToConfirm, which is
     -- what actually fires a confirm row once this reaches
     -- _CONFIRM_HOLD_SECONDS; harmless to reset here even for a non-confirm
@@ -3863,7 +3961,7 @@ local function _handleMenuRelease(owner, touchId, px, py)
     local menu = owner.menu
     if not menu or menu._pressedTouchId ~= touchId then return end
     local pressedHit = menu._pressedHit
-    menu._pressedHit, menu._pressedTouchId = nil, nil
+    menu._pressedHit, menu._pressedTouchId, menu._sliderRow = nil, nil, nil
     if pressedHit == nil then return end
     local releasedHit = _menuRowAt(owner, menu, px, py)
     if releasedHit ~= pressedHit then return end
@@ -3877,6 +3975,8 @@ local function _handleMenuRelease(owner, touchId, px, py)
         -- tap-release here, however deliberate it looked, is just an
         -- abandoned attempt. The menu stays open so the user can try again.
         return
+    elseif menu.sheetRows then
+        _actionSheet.tapButton(owner, menu, pressedHit)
     elseif menu.toggleStates and type(pressedHit) == "number" then
         -- See gdsGui_schematic_openMenu's own comment on toggleStates: flips
         -- in place and fires onSelect with the new state, but — unlike the
@@ -4091,7 +4191,9 @@ local function _drawMenuBox(owner, menu)
             local hairline = gdsGui_general_hairline()
             love.graphics.rectangle("fill", x, gdsGui_general_pixelCenter(row.y) - hairline / 2, w, hairline)
         end
-        if menu.toggleStates then
+        if menu.sheetRows then
+            _actionSheet.drawSheetRow(x, w, row.y, row.h, menu.sheetRows[row.index], palette)
+        elseif menu.toggleStates then
             _actionSheet.drawToggleRow(x, w, row.y, row.h, menu.options[row.index], menu.toggleStates[row.index], palette)
         else
             _drawMenuTextRow(x, w, row.y, row.h, menu.options[row.index], menu.confirmRows and menu.confirmRows[row.index],
@@ -6102,9 +6204,13 @@ end
 -- same way elementPropertiesExtraRows/elementSensedValues already are: a
 -- string-named callback the app registers (gdsGui_schematic_
 -- setElementControlRowsCallback), resolved via _G, asked for a `rows`
--- array (the same shape gdsGui_schematic_openPropertyGrid already takes)
--- -- nil/empty means nothing to show, so nothing happens at all, same as
--- tapping a plain element in control mode always has.
+-- array -- nil/empty means nothing to show, so nothing happens at all, same
+-- as tapping a plain element in control mode always has. Shown as the same
+-- iOS-style sheet a control's own positions are. A row is one of:
+--   {label, value} -- a readout, redrawn as value changes
+--   {label, value, slider = {min, max, unit, format}, onChange} -- set live
+--   {choices = {text}, isDestructive, onChange} -- a button; closes the sheet
+--     unless onChange returns false
 function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
@@ -6115,11 +6221,14 @@ function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     if not rows or not rows[1] then return end
     canvas._elementControlRowsTargetId = elementId
     canvas.selectedElementId = elementId
-    gdsGui_schematic_openPropertyGrid(canvasName, gdsGui_schematic_elementPropertiesTitle(el.label or elementId), nil, rows,
-        false, "gdsGui_schematic_internal_onElementControlRowsClosed", "gdsGui_schematic_internal_onElementControlRowsClosed")
+    local options = {}
+    for i, row in ipairs(rows) do options[i] = row.choices and row.choices[1] or row.label end
+    gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(el.label or elementId), options,
+        nil, "gdsGui_schematic_internal_onElementControlRowsClosed")
+    canvas.menu.sheetRows, canvas.menu.anchorButtonName = rows, nil
 end
 
--- Shared SAVE/CANCEL handler: every row here already commits live via its
+-- However the sheet was closed: every row here already commits live via its
 -- own onChange (see _elementControlRows in main.lua), so there's nothing
 -- left to apply on close either way -- just clear the selection.
 function gdsGui_schematic_internal_onElementControlRowsClosed(canvasName)
@@ -11158,6 +11267,8 @@ local function _drawControl(canvas, c, signature)
         if _glow.applies(canvas, r, g, b) then _glow.halo(canvas.zoom, r, g, b, drawBodyWithColor) end
         drawBodyWithColor(r, g, b, a)
     end
+    local colorPath = spritePath and _pipes.trueColorSprites[spritePath]
+    if colorPath then _drawElementSprite(colorPath, cx - rad, cy - rad, rad * 2, rad * 2, 1, 1, 1, a, c.rotation) end
     -- overlaySpritePath below reuses this same (darkened) representative
     -- color regardless of path, same as before this split.
     r, g, b = r * darkenMul, g * darkenMul, b * darkenMul
@@ -12465,6 +12576,7 @@ function gdsGui_schematic_moved(touchId, x, y)
         if canvas.menu then
             if canvas.menu.choiceGrid then _choiceGrid.move(canvas, touchId, x, y) end
             if canvas.menu.propertyGrid then _propertyGrid.move(canvas, touchId, x, y) end
+            if canvas.menu.sheetRows then _actionSheet.move(canvas, touchId, x) end
             goto continue
         end
         if canvas.annunciatorPanelOpen then
