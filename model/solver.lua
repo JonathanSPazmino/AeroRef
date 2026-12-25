@@ -366,8 +366,20 @@ local function wireFeed(graph, wireId, nodeStates, gateStates, sourceStates)
     return false
 end
 
+-- Which end of a live wire its flow comes from: a powered one-way valve on its
+-- exit side always, whatever end wireFeed took the color from (feedId, else).
+local function wireFlowFrom(graph, wireId, nodeStates, feedId)
+    for _, e in ipairs(graph.edges) do
+        if e.id == wireId then
+            local isExit = graph.nodes[e.fromId].role == "directionalGate" and nodeStates[e.fromId] == POWERED
+            return isExit and not e.blocked and e.fromId or feedId
+        end
+    end
+    return feedId
+end
+
 return {
     solve = solve, solveWithRules = solveWithRules, solveSourceAttribution = solveSourceAttribution,
-    solveSourceLimits = solveSourceLimits, pressureZone = pressureZone, wireFeed = wireFeed,
+    solveSourceLimits = solveSourceLimits, pressureZone = pressureZone, wireFeed = wireFeed, wireFlowFrom = wireFlowFrom,
     POWERED = POWERED,
 }

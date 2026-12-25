@@ -1014,6 +1014,72 @@ function _fireDetector.isDetector(e)
     return e.spritePath == _fireDetector.BODY or e.spritePath == _fireDetector.FIRE_BODY
 end
 
+-- FIRE WARNING LIGHT: an annunciator lit by the canvas's fire detectors. It
+-- watches every detector until its PROPERTIES menu links it to only some of
+-- them (e.linkedDetectors, a list of their ids; nil is all, including any added
+-- later). Which sprite it shows is worked out from theirs, never set by hand.
+_fireLight = {
+    BODY = "Sprites/element_fireWarningLight.png",
+    ON_BODY = "Sprites/element_fireWarningLightOn.png",
+    ON_RED = "Sprites/element_fireWarningLightOnRed.png",
+}
+gdsGui_schematic_setControlFluidSprite(_fireLight.BODY, nil, _fireLight.ON_BODY)
+gdsGui_schematic_setElementTrueColorSprite(_fireLight.ON_BODY, _fireLight.ON_RED)
+
+function _fireLight.isLight(e)
+    return e.spritePath == _fireLight.BODY or e.spritePath == _fireLight.ON_BODY
+end
+
+function _fireLight.isLinked(light, detectorId)
+    if not light.linkedDetectors then return true end
+    for _, id in ipairs(light.linkedDetectors) do
+        if id == detectorId then return true end
+    end
+    return false
+end
+
+-- Lights each light on canvas that has a linked detector sensing a fire.
+function _fireLight.update(canvas)
+    for _, light in ipairs(canvas.elements) do
+        if _fireLight.isLight(light) then
+            local isOn = false
+            for _, d in ipairs(canvas.elements) do
+                if d.spritePath == _fireDetector.FIRE_BODY and _fireLight.isLinked(light, d.id) then isOn = true end
+            end
+            light.spritePath = isOn and _fireLight.ON_BODY or _fireLight.BODY
+        end
+    end
+end
+
+-- The PROPERTIES menu's list: every detector on the canvas, linked or not.
+function _fireLight.linkRows(canvas, light)
+    local rows = {}
+    for _, d in ipairs(canvas.elements) do
+        if _fireDetector.isDetector(d) then
+            table.insert(rows, { key = d.id, label = d.label or d.id, target = "detectorLink",
+                choices = { "LINKED", "UNLINKED" }, value = _fireLight.isLinked(light, d.id) and "LINKED" or "UNLINKED" })
+        end
+    end
+    if #rows == 0 then
+        rows[1] = { key = "__noDetectors", label = "FIRE DETECTORS", target = "derived", choices = { "NONE PLACED" }, value = "" }
+    end
+    return rows
+end
+
+-- Links or unlinks one detector, dropping any that are gone from the canvas.
+function _fireLight.setLink(canvas, light, detectorId, isLinked)
+    local ids, isAll = {}, true
+    for _, d in ipairs(canvas.elements) do
+        if _fireDetector.isDetector(d) then
+            local keep = _fireLight.isLinked(light, d.id)
+            if d.id == detectorId then keep = isLinked end
+            if keep then table.insert(ids, d.id) else isAll = false end
+        end
+    end
+    light.linkedDetectors = not isAll and ids or nil
+    _fireLight.update(canvas)
+end
+
 -- What a gauge's screen says for a sensed value like "1850PSI", and whether
 -- it's lit: whole numbers, or one decimal under 100, and an unlit 0 for none.
 function _pressureGauge.reading(sensed)
@@ -1667,13 +1733,11 @@ local SCHEMATIC_CATALOG = {
         -- sets it off (see _fireDetector).
         { label = "FIRE DETECTOR", abbrev = "FPDT", kind = "element", shapeType = "rect",
           spritePath = _fireDetector.BODY, terminals = _fireDetector.TERMINALS, defaultProperties = {"ZONE"}, gridW = 4, gridH = 4 },
-        -- Deliberately untagged: an indicator lamp, not a connected/
-        -- disconnected flow state -- same reasoning PRESSURIZATION's own
-        -- MODE SWITCH gives (see that entry's own comment), and same reason
-        -- it's excluded from the shared _SWITCH_SPRITE_PATHS icon
-        -- convention -- no spritePaths/terminals of its own, so it falls
-        -- back to this library's plain default control look.
-        { label = "FIRE WARNING LIGHT", abbrev = "FPWL", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Deliberately untagged: an indicator lamp, not a flow node. An element,
+        -- not a control: its linked detectors light it (see _fireLight), so it
+        -- has no position to set, or to be part of a snapshot's combination.
+        { label = "FIRE WARNING LIGHT", abbrev = "FPWL", kind = "element", shapeType = "rect",
+          spritePath = _fireLight.BODY, gridW = 4, gridH = 4 },
         -- Deliberately untagged, same reasoning FIRE WARNING LIGHT just
         -- above gives -- a system self-test button, not a flow node.
         { label = "TEST SWITCH", abbrev = "FPTS", kind = "control", presets = { {"OFF", "TEST"} }, gridSize = 2 },
@@ -2115,7 +2179,8 @@ _DEMO_CIRCUITS = {
     ["PNEUMATICS"]              = { source = "BLEED AIR SOURCE", gate = "BLEED VALVE", sink = "BLEED AIR OUTLET", supply = 45 },
     ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45 },
     ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600,
-                                    disc = "THERMAL DISCHARGE INDICATOR" },
+                                    tee = "MANIFOLD", disc = "THERMAL DISCHARGE INDICATOR", checkValve = "CHECK VALVE",
+                                    detector = "FIRE DETECTOR", zone = "ENG 1", panel = { "FIRE WARNING LIGHT", "TEST SWITCH" } },
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", sink = "ENGINE" },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
@@ -2127,7 +2192,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 14
+_DEMO_AIRCRAFT_REVISION = 17
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2152,7 +2217,8 @@ end
 -- together inside the DEMO AIRCRAFT (see _buildDemoAircraft) so every paid
 -- system type has something to look at, in CONTROL mode, with no purchase at
 -- all: a source, a gate that starts shut, and a sink (OXYGEN: a gauge before the
--- gate; a regulator, gauge, manifold and its sinks after), left to right (see _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
+-- gate; a regulator, gauge, manifold and its sinks after; FIRE PROTECTION: one of
+-- everything in its catalog), left to right (see _DEMO_CIRCUITS), each exactly what placing that catalog item would create.
 -- No snapshots -- the solver colors it as the gate is worked. Not local: see
 -- _paidSystemTypes' own comment on main.lua's 200-local ceiling.
 function _buildDemoCatalogSystem(catalogEntry)
@@ -2203,6 +2269,12 @@ function _buildDemoCatalogSystem(catalogEntry)
     -- Same shape and ports as placing one and asking for this many outflows.
     local mRows, mTerminals, mCols, mGridH, mRoutes
     if manifold then mRows, mTerminals, mCols, mGridH, mRoutes = _manifoldShapeAndTerminals(#branches) end
+    -- FIRE PROTECTION: the bottle's outlet splits to its gauge, its thermal disc
+    -- and the discharge valve, so the first two read the bottle whatever the
+    -- valve does; a check valve and the nozzle follow it.
+    local tee = circuit.tee and _demoCatalogItem(systemType, circuit.tee)
+    if tee then mRows, mTerminals, mCols, mGridH, mRoutes = _manifoldShapeAndTerminals(3) end
+    local checkValve = circuit.checkValve and _demoCatalogItem(systemType, circuit.checkValve)
     local isPipe = _findCatalogEntryForType(systemType).pipeConnectors == "PIPE"
     local canvasW, canvasH = _demoCanvasSize()
     local function gray() return { 0.75, 0.75, 0.75, 1 } end
@@ -2234,11 +2306,13 @@ function _buildDemoCatalogSystem(catalogEntry)
     local branchW = 0
     for _, item in ipairs(branches) do branchW = math.max(branchW, item.gridW) end
     local downstreamW = sink and sink.gridW or (mCols + GAP + branchW)
-    local gaugeW = gauge and gauge.gridW + GAP or 0
+    if checkValve then downstreamW = downstreamW + checkValve.gridW + GAP end
+    local gaugeW = tee and mCols + GAP or gauge and gauge.gridW + GAP or 0 -- between source and gate
     if regulator then downstreamW = downstreamW + regulator.gridW + GAP + gaugeW end
     local centerX = (source.gridW + gaugeW - downstreamW) / 2 -- of the whole row, from the gate
     local function toX(units) return 0.5 + (units + centerX) * 2 / canvasW end
-    local function toY(units) return 0.5 + units * 2 / canvasH end
+    local centerY = circuit.detector and -5 or 0 -- up, making room for the detector below
+    local function toY(units) return 0.5 + (units + centerY) * 2 / canvasH end
     -- portY: the height its port sits at, in units below the gate's center.
     local function addElement(item, centerUnits, voltage, portY)
         local y = offsetY(item) + (portY or 0)
@@ -2263,22 +2337,35 @@ function _buildDemoCatalogSystem(catalogEntry)
     src.poweredColor = copyList(medium and medium.style and medium.style.powered)
     local gateId = gate.label .. "_1"
     local links = {}
-    if gauge then
+    -- outflows: what each of its tubes leads to, for its port count.
+    local function addManifold(item, left, outflows)
+        local m = addElement({ label = item.label, abbrev = item.abbrev, componentType = item.componentType,
+            shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2)
+        m.shapePoints, m.pipeRoutes, m.manifoldPortCount = _shapePoly.pointsFromRows(mRows), mRoutes, outflows
+        return m
+    end
+    if tee then
+        local m = addManifold(tee, -(gateHalf + GAP + mCols), 3)
+        local d = addElement(_demoCatalogItem(systemType, circuit.disc), 1, nil, -9)
+        local g = addElement(gauge, 1, nil, 9)
+        links = { { src.id, m.id, 1, 1 }, { m.id, d.id, 2, 1 }, { m.id, gateId, 3, 1 }, { m.id, g.id, 4 } }
+    elseif gauge then
         local g = addElement(gauge, -(gateHalf + GAP + gauge.gridW / 2))
         links[1] = { src.id, g.id, src.terminals and 1 }
         links[2] = { g.id, gateId, nil, 1 }
-        local disc = circuit.disc and _demoCatalogItem(systemType, circuit.disc)
-        if disc then -- above the gate, off the gauge
-            local d = addElement(disc, disc.gridW / 2 - gateHalf - GAP / 2, nil, -gauge.gridH / 2 - GAP - disc.gridH / 2)
-            table.insert(links, { g.id, d.id, nil, 1 })
-        end
     else
         links[1] = { src.id, gateId, src.terminals and 1, 1 }
     end
     if sink then
-        local out = addElement(sink, gateHalf + GAP + sink.gridW / 2)
+        local left, feedId = gateHalf + GAP, gateId
+        if checkValve then
+            local c = addElement(checkValve, left + checkValve.gridW / 2)
+            table.insert(links, { gateId, c.id, 2, 1 })
+            left, feedId = left + checkValve.gridW + GAP, c.id
+        end
+        local out = addElement(sink, left + sink.gridW / 2)
         out.loads = copyList(circuit.loads)
-        table.insert(links, { gateId, out.id, 2, out.terminals and 1 })
+        table.insert(links, { feedId, out.id, 2, out.terminals and 1 })
     else
         local left, feedId, feedPort = gateHalf + GAP, gateId, 2
         if regulator then
@@ -2300,9 +2387,7 @@ function _buildDemoCatalogSystem(catalogEntry)
                 feedId, feedPort = g.id, nil
             end
         end
-        local m = addElement({ label = manifold.label, abbrev = manifold.abbrev, componentType = manifold.componentType,
-            shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2)
-        m.shapePoints, m.pipeRoutes, m.manifoldPortCount = _shapePoly.pointsFromRows(mRows), mRoutes, #branches
+        local m = addManifold(manifold, left, #branches)
         table.insert(links, { feedId, m.id, feedPort, 1 })
         for i, item in ipairs(branches) do
             local out = addElement(item, left + mCols + GAP + item.gridW / 2, nil,
@@ -2328,6 +2413,35 @@ function _buildDemoCatalogSystem(catalogEntry)
             -- Liquid only moves without a pump along pipes marked downhill.
             gravityDirection = isPipe and "forward" or nil,
         }
+    end
+    -- The detector under the nozzle, its sensing loop run around the zone the
+    -- nozzle protects, with its warning light and test switch below.
+    local detector = circuit.detector and _demoCatalogItem(systemType, circuit.detector)
+    if detector then
+        local zoneX = gateHalf + GAP + checkValve.gridW + GAP + sink.gridW / 2
+        local d = addElement(detector, zoneX)
+        d.y = toY(8)
+        d.properties = { { key = "ZONE", value = circuit.zone } }
+        local path = {}
+        for i, p in ipairs({ { -1, 6 }, { -4, 6 }, { -4, -5 }, { 4, -5 }, { 4, 6 }, { 1, 6 } }) do
+            path[i] = { x = toX(zoneX + p[1]), y = toY(p[2]) }
+        end
+        table.insert(sys.wires, { id = d.id .. "_to_" .. d.id, fromElementId = d.id, toElementId = d.id,
+            fromTerminal = 1, toTerminal = 2, defaultColor = gray(), waypoints = path })
+        for i, label in ipairs(circuit.panel) do
+            local item = _demoCatalogItem(systemType, label)
+            local centerUnits = zoneX + (i == 1 and -4 or 4)
+            if item.kind == "element" then
+                addElement(item, centerUnits).y = toY(18 - item.gridH / 2)
+            else
+                table.insert(sys.controls, {
+                    id = label .. "_1", label = item.abbrev .. "_1", x = toX(centerUnits), y = toY(18),
+                    positions = copyList(item.presets[1]), numDetents = 2, detentIndex = 0,
+                    componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
+                    radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
+                })
+            end
+        end
     end
     return sys
 end
@@ -3540,6 +3654,40 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
+    -- Fire warning lights saved while they were an OFF/ON control, told apart by
+    -- the id the catalog gave them: now an element, twice the size about the same
+    -- center, under the same id. Its position leaves every snapshot's combination; of two that
+    -- differed only by it, the one with the light off stays.
+    for i = #sys.controls, 1, -1 do
+        local c = sys.controls[i]
+        if sys.systemType == "FIRE PROTECTION" and not c.spritePaths
+           and tostring(c.id):find("^FIRE WARNING LIGHT_%d+$") then
+            local canvasW, canvasH = _demoCanvasSize()
+            local size = 4 * (c.radiusScale or 1) * 0.045 * math.min(canvasW, canvasH)
+            local w, h = size / canvasW, size / canvasH
+            table.insert(sys.elements, {
+                id = c.id, label = c.label, shapeType = "rect", spritePath = _fireLight.BODY,
+                x = math.max(0, math.min(1 - w, (c.x or 0.5) - w / 2)), y = math.max(0, math.min(1 - h, (c.y or 0.5) - h / 2)),
+                w = w, h = h, rotation = c.rotation or 0, defaultColor = c.defaultColor, properties = c.properties or {},
+                groundDependent = c.groundDependent,
+            })
+            table.remove(sys.controls, i)
+            local kept, wasOff = {}, {}
+            for signature, snapshot in pairs(sys.snapshots or {}) do
+                local parts, isOff = {}, true
+                for part in signature:gmatch("[^,]+") do
+                    local id, detent = part:match("^(.-)=(%-?%d+)$")
+                    if id == c.id then isOff = detent == "0" else table.insert(parts, part) end
+                end
+                local key = table.concat(parts, ",")
+                if snapshot.controls then snapshot.controls[c.id] = nil end
+                if not kept[key] or isOff and not wasOff[key] then kept[key], wasOff[key] = snapshot, isOff end
+            end
+            sys.snapshots = kept
+            bump("updated fire warning light(s) to light with their detectors")
+        end
+    end
+
     -- Pumps saved before pumps had ports. Their wires are left without a
     -- terminal index; gdsGui_schematic_addWire settles each onto the nearer
     -- port the first time the system is opened.
@@ -4738,12 +4886,13 @@ local function _solveCurrentSchematic()
             end
             if isDuct then
                 if feedId then
-                    w.pumpedDirection = (feedId == w.fromElementId) and "forward" or "reverse"
-                    -- The end fluid is heading TOWARD -- the one feedId
+                    local flowFromId = ModelSolver.wireFlowFrom(graph, w.id, nodeStates, feedId)
+                    w.pumpedDirection = (flowFromId == w.fromElementId) and "forward" or "reverse"
+                    -- The end fluid is heading TOWARD -- the one flowFromId
                     -- ISN'T -- is where a dead end (and so a leak) would
                     -- sit, same "whichever side it's heading toward" rule
                     -- _pipes.leakOutputPoint's own comment gives.
-                    local farId = (feedId == w.fromElementId) and w.toElementId or w.fromElementId
+                    local farId = (flowFromId == w.fromElementId) and w.toElementId or w.fromElementId
                     local farConducts = graph.nodes[farId] and ModelFluid.conducts(graph.nodes[farId], ductConducting)
                     w.leaking = farConducts and ductPipesOnNode[farId] == 1
                     w.leakPressure = w.leaking and maxPressureReaching(farId) or nil
@@ -6223,6 +6372,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.regulatorMaxPsi = e.regulatorMaxPsi
             el.reliefPsi = e.reliefPsi
             el.discBlown = e.discBlown
+            el.linkedDetectors = _deepCopyTable(e.linkedDetectors)
             el.relayLogic = _deepCopyTable(e.relayLogic)
         end
     end
@@ -10017,6 +10167,8 @@ function _fireDetector.controlRows(entity)
     button.onChange = function()
         button.value = ""
         entity.spritePath = entity.spritePath == _fireDetector.FIRE_BODY and _fireDetector.BODY or _fireDetector.FIRE_BODY
+        local canvas = _findSchematicCanvas()
+        if canvas then _fireLight.update(canvas) end
         show()
         _requestSchematicSave()
     end
@@ -10073,6 +10225,8 @@ function love.update(dt)
     end
     _fluidTick(dt)
     _fireBottle.tick(dt)
+    local schematicCanvas = _findSchematicCanvas()
+    if schematicCanvas then _fireLight.update(schematicCanvas) end
     -- Catches up any schematic save _requestSchematicSave() deferred (see its
     -- own comment) once the throttle window elapses, even if no further edit
     -- comes along to trigger the write itself.
@@ -12942,6 +13096,9 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
     end
     if entity.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(entity)) end
     if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
+    if _fireLight.isLight(entity) then
+        for _, r in ipairs(_fireLight.linkRows(canvas, entity)) do table.insert(rows, r) end
+    end
     if entity.spritePath == _BUS_SPRITE_PATH then
         -- A CURRENT property hand-added to an older bus: the loads below
         -- replace it, and the library only strips a label it shows as sensed.
@@ -12968,15 +13125,19 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
 end
 
 -- canvas.elementPropertiesRowSaved hook: fired once per saved row whose
--- target the library itself doesn't know how to write (i.e. not "field") —
--- the only one main.lua ever hands it is the POWERED COLOR row above.
--- Stores the picked color on this one source, leaving every other source
+-- target the library itself doesn't know how to write (i.e. not "field"):
+-- a fire warning light's detector links, and the POWERED COLOR row above.
+-- For that one, stores the picked color on this one source, leaving every other source
 -- alone, then resolves/saves same as every other color-registration path
 -- here.
 function schematicElementPropertiesRowSaved(canvasName, elementId, row)
-    if row.target ~= "voltageColor" then return end
     local canvas = _findSchematicCanvas()
     local entity = canvas and _findSourceEntity(canvas, elementId)
+    if row.target == "detectorLink" then
+        if entity then _fireLight.setLink(canvas, entity, row.key, row.value == "LINKED") end
+        return
+    end
+    if row.target ~= "voltageColor" then return end
     local color = row.value and row.value ~= "" and gdsGui_schematic_colorForPaletteName(row.value)
     if not entity or not entity.voltage or not color then return end
     entity.poweredColor = color
@@ -15209,7 +15370,8 @@ end
 -- (OXYGEN: a manifold feeding one of each mask), dead until the gate is worked,
 -- live to every sink after; and needs no repair. OXYGEN's first gauge, before
 -- the gate, reads full pressure either way; past its regulator
--- everything gets the set pressure.
+-- everything gets the set pressure. FIRE PROTECTION has one of everything in its
+-- catalog, the detector's sensing loop included.
 function demoAircraftCircuitsTest()
     local aircraft = _buildDemoAircraft()
     if #aircraft.systems ~= #SCHEMATIC_CATALOG then return -1 end
@@ -15217,8 +15379,17 @@ function demoAircraftCircuitsTest()
     for i, sys in ipairs(aircraft.systems) do
         local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
         local hasGauge = _DEMO_CIRCUITS[sys.systemType].gauge ~= nil
-        local numElements = branches and 6 + #branches or hasGauge and 4 or 2
-        if #sys.elements ~= numElements or #sys.controls ~= 1 or #sys.wires ~= numElements then return -100 - i end
+        local isFire = sys.systemType == "FIRE PROTECTION"
+        local numElements = branches and 6 + #branches or isFire and 8 or 2
+        if #sys.elements ~= numElements or #sys.controls ~= (isFire and 2 or 1)
+           or #sys.wires ~= numElements - (isFire and 1 or 0) then return -100 - i end
+        for _, item in ipairs(isFire and SCHEMATIC_CATALOG[i].items or {}) do
+            local count = 0
+            for _, list in ipairs({ sys.elements, sys.controls }) do
+                for _, e in ipairs(list) do if e.id == item.label .. "_1" then count = count + 1 end end
+            end
+            if count ~= 1 then return -400 end
+        end
         local source, gate = sys.elements[1], sys.controls[1]
         local types, sinks = { [gate.id] = gate.componentType }, {}
         for _, e in ipairs(sys.elements) do
@@ -15247,6 +15418,10 @@ function demoAircraftCircuitsTest()
             if gauge and states[gauge.id] ~= ModelSolver.POWERED then return -250 - i end
             for _, sink in ipairs(sinks) do
                 if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
+            end
+            for _, w in ipairs(isFire and detent == 1 and sys.wires or {}) do -- agent runs away from the bottle, past the check valve too
+                local feedId = ModelSolver.wireFeed(graph, w.id, states, gates, { [source.id] = true })
+                if feedId and ModelSolver.wireFlowFrom(graph, w.id, states, feedId) ~= w.fromElementId then return -410 end
             end
         end
     end
@@ -15470,6 +15645,52 @@ function schematicFireDetectorTest()
     if det.spritePath ~= _fireDetector.BODY or rows[1].value ~= "NORMAL" then return -5 end
     for _, path in ipairs({ _fireDetector.BODY, _fireDetector.FIRE_BODY, _fireDetector.FIRE_RED }) do
         if not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
+-- A fire warning light saved as a control converts once, about the same center,
+-- leaving its snapshots' combinations; it lights with any detector until it's
+-- linked to only some, and its links survive a detector's removal.
+function schematicFireWarningLightTest()
+    local item = _demoCatalogItem("FIRE PROTECTION", "FIRE WARNING LIGHT")
+    if not item or item.kind ~= "element" or item.spritePath ~= _fireLight.BODY then return -1 end
+    local canvasW, canvasH = _demoCanvasSize()
+    local id = "FIRE WARNING LIGHT_1"
+    local offSnap, onSnap = { controls = { [id] = { 1, 0, 0, 1 } } }, { controls = {} }
+    local sys = { systemType = "FIRE PROTECTION", wires = {}, elements = {},
+        controls = { { id = id, label = "FPWL", x = 0.5, y = 0.4, detentIndex = 1, radiusScale = 2 / (0.045 * math.min(canvasW, canvasH)) } },
+        snapshots = { [id .. "=0,V_1=1"] = offSnap, [id .. "=1,V_1=1"] = onSnap, [id .. "=1,V_1=0"] = onSnap } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    local light = sys.elements[1]
+    if #sys.controls ~= 0 or #sys.elements ~= 1 or light.id ~= id or light.spritePath ~= _fireLight.BODY then return -2 end
+    if math.abs(light.w - 8 / canvasW) > 1e-9 or math.abs(light.x + light.w / 2 - 0.5) > 1e-9
+       or math.abs(light.y + light.h / 2 - 0.4) > 1e-9 then return -3 end
+    if sys.snapshots["V_1=1"] ~= offSnap or sys.snapshots["V_1=0"] ~= onSnap or offSnap.controls[id] then return -4 end
+
+    local a, b = { id = "a", label = "A", spritePath = _fireDetector.BODY }, { id = "b", label = "B", spritePath = _fireDetector.BODY }
+    local canvas = { elements = { light, a, b } }
+    local function litBy(detector)
+        detector.spritePath = _fireDetector.FIRE_BODY
+        _fireLight.update(canvas)
+        local isOn = light.spritePath == _fireLight.ON_BODY
+        detector.spritePath = _fireDetector.BODY
+        _fireLight.update(canvas)
+        return isOn and light.spritePath == _fireLight.BODY
+    end
+    if not litBy(a) or not litBy(b) then return -5 end
+    _fireLight.setLink(canvas, light, "b", false)
+    local rows = _fireLight.linkRows(canvas, light)
+    if #rows ~= 2 or rows[1].label ~= "A" or rows[1].value ~= "LINKED" or rows[2].value ~= "UNLINKED" then return -6 end
+    if not litBy(a) or litBy(b) then return -7 end
+    canvas.elements = { light, b }
+    if litBy(b) then return -8 end
+    _fireLight.setLink(canvas, light, "b", true)
+    if light.linkedDetectors or not litBy(b) then return -9 end
+    canvas.elements = { light }
+    if _fireLight.linkRows(canvas, light)[1].target ~= "derived" then return -10 end
+    for _, path in pairs({ _fireLight.BODY, _fireLight.ON_BODY, _fireLight.ON_RED }) do
+        if not love.filesystem.getInfo(path) then return -11 end
     end
     return 1
 end
@@ -17451,6 +17672,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicFireDetector_sensesFire",
         ["funcName"]={"schematicFireDetectorTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicFireWarningLight_followsLinkedDetectors",
+        ["funcName"]={"schematicFireWarningLightTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
