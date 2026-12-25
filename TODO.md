@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 14 of 38, 24 left). OXYGEN and FIRE PROTECTION
+(38 elements, 44 catalog items; checked ones are done: 15 of 38, 23 left). OXYGEN and FIRE PROTECTION
 are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -216,8 +216,16 @@ ever a naming gap. CONTROLLER (PRESSURIZATION) is done: twin round gauge dials (
 on the same mounting-plate/corner-rivet house style as the other sprites, `_CONTROLLER_SPRITE_PATH`
 ("Sprites/element_controller.png"), wired onto the catalog entry and backfilled for existing saves
 via a new `_convertLegacySchematicSystem` block (same shape/size as always, so only the spritePath
-needed adding). Suggested next: SAFETY VALVE, then MODE SWITCH — the two PRESSURIZATION items still
-left, finishing that system:
+needed adding). SAFETY VALVE (PRESSURIZATION) is done too, following the new workflow above: 3
+concepts presented (poppet vent valve, spring-loaded profile, pop-off cap with slash), user picked
+the poppet vent valve — concentric bezel rings + 4 radial vent slots + a poppet seat ring, all three
+cutouts doubling as the FLOW sprite's "escaping air" zones (`_safetyValve.BODY`/`.FLOW`,
+"Sprites/element_safetyValve.png"/"...Flow.png"). Wired onto the catalog entry (shapeType flipped
+circle -> rect, same as every other circle-to-sprite conversion), backfilled via
+`_convertLegacySchematicSystem`, and already live in the DEMO AIRCRAFT since `_DEMO_CIRCUITS.
+PRESSURIZATION` has used SAFETY VALVE as its `sink` all along — bumped `_DEMO_AIRCRAFT_REVISION`
+19 -> 20 so existing saved demo aircraft rebuild and pick up the new art. Suggested next: MODE
+SWITCH — the last PRESSURIZATION item, finishing that system:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -247,7 +255,7 @@ left, finishing that system:
 - [x] PRESSURE REGULATOR (OXYGEN)
 - [ ] RECIRCULATION FAN (AIR CONDITIONING)
 - [x] RELIEF VALVE (OXYGEN, FUEL)
-- [ ] SAFETY VALVE (PRESSURIZATION)
+- [x] SAFETY VALVE (PRESSURIZATION)
 - [ ] STALL WARNING (FLIGHT CONTROLS)
 - [ ] STARTER (POWERPLANT)
 - [x] TEST SWITCH (FIRE PROTECTION)

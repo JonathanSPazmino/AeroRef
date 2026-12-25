@@ -961,6 +961,20 @@ function _relief.sealShut(elements, graph)
     end
 end
 
+-- SAFETY VALVE: a round poppet valve cap, its vent slots and seat ring the
+-- only cutouts — symmetric, so it has no single port side to line up (no
+-- explicit terminals, same generic fallback connection every other
+-- catalog item without one gets). Not wired into any pressure-threshold
+-- model yet (see the catalog entry's own comment), so unlike RELIEF VALVE
+-- it never swaps bodies — just the one BODY, with FLOW showing cabin air
+-- through its cutouts while something reaches it.
+_safetyValve = {
+    BODY = "Sprites/element_safetyValve.png",
+    FLOW = "Sprites/element_safetyValveFlow.png",
+}
+gdsGui_schematic_setControlFluidSprite(_safetyValve.BODY, _safetyValve.FLOW)
+_airOutlet.flowBodies[_safetyValve.BODY] = true
+
 -- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
 -- sprays, in the feeding duct's color, only while agent reaches it.
 _dischargeNozzle = {
@@ -1673,8 +1687,8 @@ local SCHEMATIC_CATALOG = {
         -- wired into any pressure-threshold model yet, same deliberate
         -- scope limit FUEL's RELIEF VALVE comment already explains --
         -- this is just the element.
-        { label = "SAFETY VALVE", abbrev = "SFVL", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink" },
+        { label = "SAFETY VALVE", abbrev = "SFVL", kind = "element", shapeType = "rect",
+          spritePath = _safetyValve.BODY, gridW = 2, gridH = 2, componentType = "sink" },
         -- Converted from a static element to a control (like ELECTRICAL's
         -- own SWITCH) — a real outflow valve IS pilot-operable in MANUAL
         -- mode, not a fixed symbol. componentType = "gate": open lets
@@ -2246,7 +2260,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 19
+_DEMO_AIRCRAFT_REVISION = 20
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3584,6 +3598,16 @@ function _convertLegacySchematicSystem(sys, report)
            and tostring(e.id):find("^CONTROLLER_%d+$") then
             e.spritePath = _CONTROLLER_SPRITE_PATH
             bump("updated controller(s) to the gauge artwork")
+        end
+        -- Safety valves saved while they were a plain 2 x 2 circle, told apart
+        -- the same way (SAFETY VALVE is the only "sink" PRESSURIZATION's
+        -- catalog has): same size as always, just now a rect so the sprite
+        -- actually draws (see every other circle-to-sprite conversion above).
+        if sys.systemType == "PRESSURIZATION" and e.componentType == "sink"
+           and e.shapeType == "circle" and not e.spritePath then
+            e.shapeType = "rect"
+            e.spritePath = _safetyValve.BODY
+            bump("updated safety valve(s) to valve artwork")
         end
         -- Fire bottles saved while they were a 3 x 3 circle, told apart the
         -- same way: now 4 x 4 about the same center.
