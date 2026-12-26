@@ -31,9 +31,8 @@ local PRESSURIZATION = {
     -- settings any more.
     --
     -- speedPxPerSec here is only the FALLBACK -- the pacing a system with no
-    -- CONTROLLER placed yet (or one whose RATE property is blank/non-
-    -- numeric) shimmers at. Once a CONTROLLER exists with a numeric RATE
-    -- (cabin altitude's own climb/descent rate, fpm) typed into it,
+    -- CONTROLLER placed yet shimmers at. Once one exists, set to some RATE
+    -- (cabin altitude's own climb/descent rate, fpm),
     -- main.lua's _refreshPressurizationFlowPace overwrites canvas.flowStyle's
     -- speedPxPerSec every time the canvas changes -- faster cabin-altitude
     -- rate reads as a quicker-pulsing shimmer, the literal "cabin-altitude-
@@ -41,13 +40,6 @@ local PRESSURIZATION = {
     -- flow-table field needed here (same speedPxPerSec drawFlowShimmer
     -- already reads, just recomputed instead of fixed).
     flow = { kind = "shimmer", speedPxPerSec = 16, bandPx = 14, alpha = 0.22 },
-    -- RATE's own placement/properties row accepts numeric-only keystrokes
-    -- (main.lua's _openSystemIntoCanvas feeds this straight to
-    -- schematic_gdsGuiLib.lua's gdsGui_schematic_setNumericPropertyKeys) --
-    -- CABIN ALT stays plain free text like every other defaultProperties
-    -- row (ACTUATOR's PSI REQUIREMENT, ENGINE's FUEL FLOW, ...); only RATE
-    -- is ever actually read back as a number (_pressurizationControllerRateFPM).
-    numericPropertyKeys = { RATE = true },
 }
 
 Registry.register(PRESSURIZATION.name, PRESSURIZATION)

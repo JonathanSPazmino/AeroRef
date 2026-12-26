@@ -682,6 +682,170 @@ _OXYGEN_CYLINDER_TERMINALS = { { x = 0.255, y = -0.346, exitX = 1, exitY = 0 } }
 -- static image.
 _CONTROLLER_SPRITE_PATH = "Sprites/element_controller.png"
 
+-- MODE SWITCH (PRESSURIZATION): a toggle on the same plate, its lever up at
+-- AUTO and down at MANUAL.
+_MODE_SWITCH_SPRITE_PATHS = { "Sprites/control_modeSwitchAuto.png", "Sprites/control_modeSwitchManual.png" }
+
+-- PRESSURIZATION's cabin, simulated in control mode only. The CONTROLLER's
+-- control-mode sheet sets the cabin altitude to hold and the rate to get there
+-- (e.cabinSetAlt feet, e.cabinSetRate feet per minute), up to the limits set in
+-- its PROPERTIES menu (e.cabinMaxAlt, e.cabinMaxRate); e.cabinAlt is where the
+-- cabin is now. Each OUTFLOW VALVE is some percent open (c.openPercent): at
+-- BALANCE it lets out what the supply brings in and the cabin holds; more open it
+-- climbs, less it descends, the rate limit at either end. With no air coming in it
+-- can only climb. With every MODE SWITCH at AUTO the controller works the valves,
+-- which can't be tapped; at MANUAL they stay where it left them, and the
+-- controller's sheet has a slider for them instead. The CABIN DUMP button (e.cabinDump)
+-- overrides both: every valve is held open and the cabin climbs to its limit at DUMP_RATE, air or
+-- no air, until it's stopped. Rates are in real time. Design mode leaves the valves
+-- free, so any combination can still be taught.
+_cabin = { DEFAULT_MAX_ALT = 10000, DEFAULT_MAX_RATE = 2000, DEFAULT_SET_ALT = 8000, DEFAULT_SET_RATE = 500,
+    MIN_RATE = 100, STEP = 100, DUMP_RATE = 10000,
+    BALANCE = 50, VALVE_STEP = 5 }
+
+function _cabin.isController(e) return e.spritePath == _CONTROLLER_SPRITE_PATH end
+
+function _cabin.maxAlt(e)
+    local max = tonumber(e.cabinMaxAlt)
+    return max and max > 0 and max or _cabin.DEFAULT_MAX_ALT
+end
+
+function _cabin.maxRate(e)
+    local max = tonumber(e.cabinMaxRate)
+    return max and max > 0 and math.max(_cabin.MIN_RATE, max) or _cabin.DEFAULT_MAX_RATE
+end
+
+function _cabin.setAlt(e)
+    return math.max(0, math.min(_cabin.maxAlt(e), tonumber(e.cabinSetAlt) or _cabin.DEFAULT_SET_ALT))
+end
+
+function _cabin.setRate(e)
+    return math.max(_cabin.MIN_RATE, math.min(_cabin.maxRate(e), tonumber(e.cabinSetRate) or _cabin.DEFAULT_SET_RATE))
+end
+
+function _cabin.alt(e)
+    return math.max(0, math.min(_cabin.maxAlt(e), tonumber(e.cabinAlt) or 0))
+end
+
+-- The placement grid's and PROPERTIES menu's rows for the sliders' top ends.
+function _cabin.limitRows(e)
+    return {
+        { key = "cabinMaxAlt", label = "MAX CABIN ALT FT", target = "field", numeric = true, numericOnly = true,
+          value = string.format("%.12g", _cabin.maxAlt(e or {})) },
+        { key = "cabinMaxRate", label = "MAX RATE FPM", target = "field", numeric = true, numericOnly = true,
+          value = string.format("%.12g", _cabin.maxRate(e or {})) },
+    }
+end
+
+function _cabin.controller(canvas)
+    for _, e in ipairs(canvas.elements) do
+        if _cabin.isController(e) then return e end
+    end
+    return nil
+end
+
+function _cabin.isAuto(canvas)
+    if canvas.mode ~= "control" or not _cabin.controller(canvas) then return false end
+    local hasSwitch = false
+    for _, c in ipairs(canvas.controls) do
+        if c.spritePaths and c.spritePaths[1] == _MODE_SWITCH_SPRITE_PATHS[1] then
+            if c.detentIndex ~= 0 then return false end
+            hasSwitch = true
+        end
+    end
+    return hasSwitch
+end
+
+function _cabin.isValve(c)
+    return c.componentType == "gate" and tostring(c.id):find("^OUTFLOW VALVE_%d+$") ~= nil
+end
+
+-- Called with every solve: pressureAt(id) is the PSI reaching it, or nil.
+function _cabin.sense(canvas, pressureAt)
+    for _, c in ipairs(canvas.controls) do
+        if _cabin.isValve(c) then c.hasSupply = (pressureAt(c.id) or 0) > 0 end
+    end
+end
+
+-- How open a valve is. Its position wins if something else moved it: only 0
+-- percent is shut.
+function _cabin.openPercent(c)
+    local isOpen = c.detentIndex == c.numDetents - 1
+    local percent = tonumber(c.openPercent)
+    if not percent or (percent > 0) ~= isOpen then return isOpen and 100 or 0 end
+    return math.min(100, percent)
+end
+
+-- Returns whether that opened or shut it.
+function _cabin.setOpenPercent(c, percent)
+    local detent = percent > 0 and c.numDetents - 1 or 0
+    local hasMoved = c.detentIndex ~= detent
+    c.openPercent, c.detentIndex = percent, detent
+    return hasMoved
+end
+
+-- How open the valves are between them, or nil with none.
+function _cabin.valvePercent(canvas)
+    local total, n = 0, 0
+    for _, c in ipairs(canvas.controls) do
+        if _cabin.isValve(c) then total, n = total + _cabin.openPercent(c), n + 1 end
+    end
+    return n > 0 and total / n or nil
+end
+
+-- Runs the cabin for dt seconds. Returns whether its altitude is worth saving (it
+-- got where it was going, or passed another STEP feet: a climb takes minutes, and
+-- a save copies the whole system), and whether a valve opened or shut.
+function _cabin.step(canvas, dt)
+    local isAuto, e = _cabin.isAuto(canvas), _cabin.controller(canvas)
+    local isRunning = e ~= nil and canvas.mode == "control"
+    local isDumping = isRunning and e.cabinDump == true
+    local valves, hasAir, hasMoved, percent = {}, false, false, _cabin.valvePercent(canvas)
+    for _, c in ipairs(canvas.controls) do
+        if _cabin.isValve(c) then
+            table.insert(valves, c)
+            c.noOperate = isAuto or isDumping or nil
+            c.statusText = nil
+            hasAir = hasAir or c.hasSupply == true
+        end
+    end
+    canvas._cabinHasAir, canvas._cabinTrend = hasAir, 0
+    if not isRunning then return false, false end
+    local alt, maxAlt, maxRate, balance = _cabin.alt(e), _cabin.maxAlt(e), _cabin.maxRate(e), _cabin.BALANCE
+    local target, rate = alt, 0
+    if #valves == 0 then -- nothing to work it with
+    elseif isDumping then
+        target, rate, percent = maxAlt, math.max(_cabin.DUMP_RATE, maxRate), 100
+    elseif isAuto then
+        if hasAir then target, rate = _cabin.setAlt(e), _cabin.setRate(e) end
+        local way = target > alt and 1 or target < alt and -1 or 0
+        percent = hasAir and balance + way * rate / maxRate * (way > 0 and 100 - balance or balance) or 0
+    else
+        local lean = percent / 100
+        if hasAir then lean = (percent - balance) / (percent > balance and 100 - balance or balance) end
+        target, rate = lean > 0 and maxAlt or lean < 0 and 0 or alt, math.abs(lean) * maxRate
+    end
+    canvas._cabinTrend = target > alt and 1 or target < alt and -1 or 0
+    for _, c in ipairs(valves) do
+        if isDumping or isAuto then
+            if _cabin.setOpenPercent(c, (isDumping or c.hasSupply) and percent or 0) then hasMoved = true end
+        end
+        local open = _cabin.openPercent(c)
+        c.statusText = open > 0 and string.format("%.0f%% OPEN", open) or "CLOSED"
+    end
+    if target == alt then return false, hasMoved end
+    local change = rate * dt / 60
+    e.cabinAlt = target > alt and math.min(target, alt + change) or math.max(target, alt - change)
+    return e.cabinAlt == target or math.floor(e.cabinAlt / _cabin.STEP) ~= math.floor(alt / _cabin.STEP), hasMoved
+end
+
+function _cabin.statusText(canvas, e)
+    local trend = canvas._cabinTrend or 0
+    local doing = trend > 0 and "CLIMBING" or trend < 0 and "DESCENDING" or not canvas._cabinHasAir and "NO AIR"
+        or _cabin.alt(e) >= _cabin.maxAlt(e) and "AT MAX" or "HOLDING"
+    return (e.cabinDump and "DUMP  " or _cabin.isAuto(canvas) and "AUTO  " or "MANUAL  ") .. doing
+end
+
 -- FIRE BOTTLE: a sphere of agent, its one port the discharge neck at the bottom.
 -- Its charge is e.fillPercent (nil is full), the level its fluid is drawn at;
 -- its pressure falls with it. Once something lets the agent out it all goes in
@@ -1708,14 +1872,14 @@ local SCHEMATIC_CATALOG = {
         -- does through every componentType above, so no source/path/gate/
         -- sink role fits it (see this system's own header comment).
         { label = "CONTROLLER", abbrev = "CTLR", kind = "element", shapeType = "rect",
-          spritePath = _CONTROLLER_SPRITE_PATH,
-          defaultProperties = {"CABIN ALT", "RATE"}, gridW = 4, gridH = 3 },
+          spritePath = _CONTROLLER_SPRITE_PATH, gridW = 4, gridH = 3 },
+        -- At AUTO the CONTROLLER works the OUTFLOW VALVE (see _cabin).
         -- Deliberately untagged: AUTO/MANUAL is a mode selector (which
         -- logic drives OUTFLOW VALVE), not a connected/disconnected flow
-        -- state — same reasoning the file's own shared-sprite-table
-        -- comment above _SWITCH_SPRITE_PATHS already gives for why this
-        -- item was excluded from that icon convention.
-        { label = "MODE SWITCH", abbrev = "MSWT", kind = "control", presets = { {"AUTO", "MANUAL"} }, gridSize = 2 },
+        -- state — so it has a toggle of its own instead of the shared
+        -- open/closed art (see _SWITCH_SPRITE_PATHS' own comment).
+        { label = "MODE SWITCH", abbrev = "MSWT", kind = "control", presets = { {"AUTO", "MANUAL"} },
+          spritePaths = _MODE_SWITCH_SPRITE_PATHS, gridSize = 4 },
     }},
     -- Agent discharge into an engine nacelle/APU compartment is physically
     -- the same gas-under-pressure topology OXYGEN's own crew supply is (a
@@ -2245,7 +2409,8 @@ _DEMO_CIRCUITS = {
     ["HYDRAULIC"]               = { source = "ACCUMULATOR", gate = "SHUTOFF VALVE", sink = "ACTUATOR", supply = 3000 },
     ["FUEL"]                    = { source = "FUEL TANK", gate = "FUEL SHUTOFF VALVE", sink = "ENGINE" },
     ["PNEUMATICS"]              = { source = "BLEED AIR SOURCE", gate = "BLEED VALVE", sink = "BLEED AIR OUTLET", supply = 45 },
-    ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45 },
+    ["PRESSURIZATION"]          = { source = "BLEED AIR SOURCE", gate = "OUTFLOW VALVE", sink = "SAFETY VALVE", supply = 45,
+                                    cabin = "MANIFOLD", controller = "CONTROLLER", modeSwitch = "MODE SWITCH" },
     ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600,
                                     tee = "MANIFOLD", disc = "THERMAL DISCHARGE INDICATOR", checkValve = "CHECK VALVE",
                                     detector = "FIRE DETECTOR", zone = "ENG 1", panel = { "FIRE WARNING LIGHT", "TEST SWITCH" } },
@@ -2260,7 +2425,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 20
+_DEMO_AIRCRAFT_REVISION = 24
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2342,6 +2507,10 @@ function _buildDemoCatalogSystem(catalogEntry)
     -- valve does; a check valve and the nozzle follow it.
     local tee = circuit.tee and _demoCatalogItem(systemType, circuit.tee)
     if tee then mRows, mTerminals, mCols, mGridH, mRoutes = _manifoldShapeAndTerminals(3) end
+    -- PRESSURIZATION: the supply splits to the safety valve above and the outflow
+    -- valve (the gate) below, which vents overboard, so nothing follows it.
+    local cabin = circuit.cabin and _demoCatalogItem(systemType, circuit.cabin)
+    if cabin then mRows, mTerminals, mCols, mGridH, mRoutes = _manifoldShapeAndTerminals(2) end
     local checkValve = circuit.checkValve and _demoCatalogItem(systemType, circuit.checkValve)
     local isPipe = _findCatalogEntryForType(systemType).pipeConnectors == "PIPE"
     local canvasW, canvasH = _demoCanvasSize()
@@ -2375,7 +2544,9 @@ function _buildDemoCatalogSystem(catalogEntry)
     for _, item in ipairs(branches) do branchW = math.max(branchW, item.gridW) end
     local downstreamW = sink and sink.gridW or (mCols + GAP + branchW)
     if checkValve then downstreamW = downstreamW + checkValve.gridW + GAP end
-    local gaugeW = tee and mCols + GAP or gauge and gauge.gridW + GAP or 0 -- between source and gate
+    if cabin then downstreamW = 0 end
+    local cabinY = cabin and 1 - BRANCH_SPACING -- its upper tube, a unit above, runs straight to the safety valve
+    local gaugeW = (tee or cabin) and mCols + GAP or gauge and gauge.gridW + GAP or 0 -- between source and gate
     if regulator then downstreamW = downstreamW + regulator.gridW + GAP + gaugeW end
     local centerX = (source.gridW + gaugeW - downstreamW) / 2 -- of the whole row, from the gate
     local function toX(units) return 0.5 + (units + centerX) * 2 / canvasW end
@@ -2400,19 +2571,24 @@ function _buildDemoCatalogSystem(catalogEntry)
     end
     -- supply: PSI, volts or pounds, by system. Never nil: a source with no value
     -- set colors nothing (see _colorForSource), so an unpressurized tank is 0.
-    local src = addElement(source, -(gateHalf + GAP + gaugeW + source.gridW / 2), circuit.supply or 0)
+    local src = addElement(source, -(gateHalf + GAP + gaugeW + source.gridW / 2), circuit.supply or 0,
+        cabinY)
     local medium = require("model.media.registry").get(systemType)
     src.poweredColor = copyList(medium and medium.style and medium.style.powered)
     local gateId = gate.label .. "_1"
     local links = {}
     -- outflows: what each of its tubes leads to, for its port count.
-    local function addManifold(item, left, outflows)
+    local function addManifold(item, left, outflows, portY)
         local m = addElement({ label = item.label, abbrev = item.abbrev, componentType = item.componentType,
-            shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2)
+            shapeType = "pipeTree", gridW = mCols, gridH = mGridH, terminals = mTerminals }, left + mCols / 2, nil, portY)
         m.shapePoints, m.pipeRoutes, m.manifoldPortCount = _shapePoly.pointsFromRows(mRows), mRoutes, outflows
         return m
     end
-    if tee then
+    if cabin then
+        local m = addManifold(cabin, -(gateHalf + GAP + mCols), 2, cabinY)
+        local safety = addElement(sink, 0, nil, -BRANCH_SPACING)
+        links = { { src.id, m.id, 1, 1 }, { m.id, safety.id, 2 }, { m.id, gateId, 3, 1 } }
+    elseif tee then
         local m = addManifold(tee, -(gateHalf + GAP + mCols), 3)
         local d = addElement(_demoCatalogItem(systemType, circuit.disc), 1, nil, -9)
         local g = addElement(gauge, 1, nil, 9)
@@ -2424,7 +2600,8 @@ function _buildDemoCatalogSystem(catalogEntry)
     else
         links[1] = { src.id, gateId, src.terminals and 1, 1 }
     end
-    if sink then
+    if cabin then -- all wired above
+    elseif sink then
         local left, feedId = gateHalf + GAP, gateId
         if checkValve then
             local c = addElement(checkValve, left + checkValve.gridW / 2)
@@ -2482,6 +2659,21 @@ function _buildDemoCatalogSystem(catalogEntry)
             gravityDirection = isPipe and "forward" or nil,
         }
     end
+    -- A control on its own, wired to nothing.
+    local function addPanelControl(item, centerUnits, y)
+        table.insert(sys.controls, {
+            id = item.label .. "_1", label = item.abbrev .. "_1", x = toX(centerUnits), y = toY(y),
+            positions = copyList(item.presets[1]), numDetents = 2, detentIndex = 0,
+            spritePaths = copyList(item.spritePaths), componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
+            radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
+        })
+    end
+    -- Below the ducts, the controller and mode switch: logic, not flow, so unwired.
+    if cabin then
+        local controller = addElement(_demoCatalogItem(systemType, circuit.controller), -(gateHalf + GAP + mCols / 2), nil, 9)
+        controller.cabinSetAlt, controller.cabinSetRate, controller.cabinAlt = 8000, 500, 7500 -- a minute to go
+        addPanelControl(_demoCatalogItem(systemType, circuit.modeSwitch), 0, 9)
+    end
     -- The detector under the nozzle, its sensing loop run around the zone the
     -- nozzle protects, with its warning light and test switch below.
     local detector = circuit.detector and _demoCatalogItem(systemType, circuit.detector)
@@ -2502,12 +2694,7 @@ function _buildDemoCatalogSystem(catalogEntry)
             if item.kind == "element" then
                 addElement(item, centerUnits).y = toY(18 - item.gridH / 2)
             else
-                table.insert(sys.controls, {
-                    id = label .. "_1", label = item.abbrev .. "_1", x = toX(centerUnits), y = toY(18),
-                    positions = copyList(item.presets[1]), numDetents = 2, detentIndex = 0,
-                    spritePaths = copyList(item.spritePaths), componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
-                    radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
-                })
+                addPanelControl(item, centerUnits, 18)
             end
         end
     end
@@ -3599,6 +3786,23 @@ function _convertLegacySchematicSystem(sys, report)
             e.spritePath = _CONTROLLER_SPRITE_PATH
             bump("updated controller(s) to the gauge artwork")
         end
+        -- Controllers saved while their settings were typed in as properties: now
+        -- what its control-mode sliders set, with room for them under the limits.
+        if _cabin.isController(e) then
+            for i = #(e.properties or {}), 1, -1 do
+                local key = tostring(e.properties[i].key):upper()
+                local field = key == "CABIN ALT" and "Alt" or key == "RATE" and "Rate"
+                if field then
+                    local value = tonumber((tostring(e.properties[i].value or ""):gsub(",", ""):match("%d+%.?%d*")))
+                    if value then
+                        e["cabinSet" .. field] = value
+                        if value > _cabin["max" .. field](e) then e["cabinMax" .. field] = value end
+                    end
+                    table.remove(e.properties, i)
+                    bump("moved controller setting(s) to its control-mode sliders")
+                end
+            end
+        end
         -- Safety valves saved while they were a plain 2 x 2 circle, told apart
         -- the same way (SAFETY VALVE is the only "sink" PRESSURIZATION's
         -- catalog has): same size as always, just now a rect so the sprite
@@ -3797,6 +4001,16 @@ function _convertLegacySchematicSystem(sys, report)
             c.spritePaths = { _fireLight.SWITCH[1], _fireLight.SWITCH[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
             bump("updated fire test switch(es) to push-to-test artwork")
+        end
+    end
+
+    -- Mode switches saved while they were a plain knob, told apart the same way:
+    -- twice the size about the same center.
+    for _, c in ipairs(sys.controls) do
+        if sys.systemType == "PRESSURIZATION" and not c.spritePaths and tostring(c.id):find("^MODE SWITCH_%d+$") then
+            c.spritePaths = { _MODE_SWITCH_SPRITE_PATHS[1], _MODE_SWITCH_SPRITE_PATHS[2] }
+            c.radiusScale = (c.radiusScale or 1) * 2
+            bump("updated mode switch(es) to toggle artwork")
         end
     end
 
@@ -4971,6 +5185,7 @@ local function _solveCurrentSchematic()
     _actuator.updateSprites(canvas, maxPressureReaching)
     _thermalDisc.updateSprites(canvas, attribution)
     _airOutlet.updateFlow(canvas, attribution)
+    _cabin.sense(canvas, maxPressureReaching)
 
     -- A wire is live only when one of its ends actually feeds power into
     -- it (ModelSolver.wireFeed), and takes that end's color. Being reached
@@ -6484,6 +6699,8 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.fillPercent = e.fillPercent
             el.regulatorSetPsi = e.regulatorSetPsi
             el.regulatorMaxPsi = e.regulatorMaxPsi
+            el.cabinSetAlt, el.cabinSetRate, el.cabinAlt = e.cabinSetAlt, e.cabinSetRate, e.cabinAlt
+            el.cabinMaxAlt, el.cabinMaxRate, el.cabinDump = e.cabinMaxAlt, e.cabinMaxRate, e.cabinDump
             el.reliefPsi = e.reliefPsi
             el.discBlown = e.discBlown
             el.linkedDetectors = _deepCopyTable(e.linkedDetectors)
@@ -6504,6 +6721,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             ctrl.poweredColor = _deepCopyTable(c.poweredColor)
             ctrl.relayOf = c.relayOf
             ctrl.linkedLights = _deepCopyTable(c.linkedLights)
+            ctrl.openPercent = c.openPercent
         end
     end
     for _, w in ipairs(sys.wires or {}) do
@@ -10216,6 +10434,75 @@ function _fireBottle.tick(dt)
     _requestSchematicSave()
 end
 
+-- Runs the open system's cabin while it's being operated rather than edited.
+function _cabin.tick(dt)
+    local canvas = _findSchematicCanvas()
+    local pageName = gdsGui_page_currentName()
+    if not canvas or (pageName ~= "SystemSchematic" and pageName ~= "SchematicFullScreen") then return end
+    local shouldSave, hasMoved = _cabin.step(canvas, math.min(dt, 0.25))
+    if hasMoved then _applySolvedColorsToCurrentCombination() end
+    if canvas.menu and _cabin.refreshRows then _cabin.refreshRows() end
+    if shouldSave or hasMoved then _requestSchematicSave() end
+end
+
+-- A controller's control-mode pop-up: at AUTO what to hold and how fast to get
+-- there, at MANUAL how open the outflow valves are; then
+-- what the cabin is doing now, and a button that dumps it, or stops. That one
+-- leaves the sheet open, to watch it happen.
+function _cabin.controlRows(canvas, entity)
+    local altRow = { key = "elementControlSetAlt", label = "SET CABIN ALT", target = "derived", numeric = true,
+        value = string.format("%.0f", _cabin.setAlt(entity)),
+        slider = { min = 0, max = _cabin.maxAlt(entity), unit = "FT", format = "%.0f" } }
+    local rateRow = { key = "elementControlSetRate", label = "RATE", target = "derived", numeric = true,
+        value = string.format("%.0f", _cabin.setRate(entity)),
+        slider = { min = _cabin.MIN_RATE, max = _cabin.maxRate(entity), unit = "FPM", format = "%.0f" } }
+    local valveRow = { key = "elementControlValve", label = "VALVE OPEN", target = "derived", numeric = true,
+        value = "0", slider = { min = 0, max = 100, unit = "%", format = "%.0f" } }
+    local cabinRow = { key = "elementControlCabin", label = "CABIN NOW", target = "derived", value = "" }
+    local statusRow = { key = "elementControlStatus", label = "STATUS", target = "derived", value = "" }
+    local dumpRow = { key = "elementControlDump", choices = { "" } }
+    local function show()
+        dumpRow.choices[1] = entity.cabinDump and "STOP DUMP" or "CABIN DUMP"
+        dumpRow.isDestructive = not entity.cabinDump
+        valveRow.value = string.format("%.0f", _cabin.valvePercent(canvas) or 0)
+        cabinRow.value = string.format("%.0f FT", _cabin.alt(entity))
+        statusRow.value = _cabin.statusText(canvas, entity)
+    end
+    _cabin.refreshRows = show
+    local function setFrom(row, field)
+        row.onChange = function()
+            local value = math.floor((tonumber(row.value) or 0) / _cabin.STEP + 0.5) * _cabin.STEP
+            entity[field] = math.max(row.slider.min, math.min(row.slider.max, value))
+            row.value = string.format("%.0f", entity[field])
+            _refreshPressurizationFlowPace()
+            show()
+            _requestSchematicSave()
+        end
+    end
+    setFrom(altRow, "cabinSetAlt")
+    setFrom(rateRow, "cabinSetRate")
+    valveRow.onChange = function()
+        local percent = math.floor((tonumber(valveRow.value) or 0) / _cabin.VALVE_STEP + 0.5) * _cabin.VALVE_STEP
+        local hasMoved = false
+        for _, c in ipairs(entity.cabinDump and {} or canvas.controls) do -- a dump holds them open
+            if _cabin.isValve(c) and _cabin.setOpenPercent(c, percent) then hasMoved = true end
+        end
+        if hasMoved then _applySolvedColorsToCurrentCombination() end
+        show()
+        _requestSchematicSave()
+    end
+    dumpRow.onChange = function()
+        entity.cabinDump = not entity.cabinDump or nil
+        show()
+        _requestSchematicSave()
+        return false
+    end
+    show()
+    if _cabin.isAuto(canvas) then return { altRow, rateRow, cabinRow, statusRow, dumpRow } end
+    if not _cabin.valvePercent(canvas) then return { cabinRow, statusRow, dumpRow } end
+    return { valveRow, cabinRow, statusRow, dumpRow }
+end
+
 -- A bottle's control-mode pop-up: its charge, and a button to fill it again,
 -- which does nothing while the agent would only run straight back out.
 function _fireBottle.controlRows(canvas, entity)
@@ -10342,6 +10629,7 @@ function love.update(dt)
     end
     _fluidTick(dt)
     _fireBottle.tick(dt)
+    _cabin.tick(dt)
     local schematicCanvas = _findSchematicCanvas()
     if schematicCanvas then _fireLight.update(schematicCanvas) end
     -- Catches up any schematic save _requestSchematicSave() deferred (see its
@@ -12906,6 +13194,9 @@ function schematicElementStatusText(canvasName, elementId)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
     end
     if entity and entity.spritePath == _relief.OPEN_BODY then return "VENTING" .. (voltage and ("  " .. voltage) or "") end
+    if entity and _cabin.isController(entity) then
+        return canvas.mode == "control" and string.format("%s %.0fFT", entity.cabinDump and "DUMP" or "CABIN", _cabin.alt(entity)) or nil
+    end
     return voltage
 end
 
@@ -13062,6 +13353,7 @@ function _elementControlRows(canvasName, elementId)
         return { setRow, outletRow }
     end
     if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
+    if entity and _cabin.isController(entity) then return _cabin.controlRows(canvas, entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
     if entity and _fireDetector.isDetector(entity) then return _fireDetector.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
@@ -13117,6 +13409,9 @@ function schematicElementPlacementExtraRows(canvasName, componentType, pending)
         table.insert(rows, _manifoldPortCountRow(nil))
     end
     if pending and pending.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(nil)) end
+    if pending and _cabin.isController(pending) then
+        for _, r in ipairs(_cabin.limitRows(nil)) do table.insert(rows, r) end
+    end
     if pending and pending.spritePath == _relief.BODY then table.insert(rows, _relief.psiRow(nil)) end
     return rows
 end
@@ -13214,6 +13509,9 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
         for _, r in ipairs(_tankRows(entity)) do table.insert(rows, r) end
     end
     if entity.spritePath == _regulator.BODY then table.insert(rows, _regulator.maxRow(entity)) end
+    if _cabin.isController(entity) then
+        for _, r in ipairs(_cabin.limitRows(entity)) do table.insert(rows, r) end
+    end
     if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
     if _fireLight.linkKind(entity) then
         for _, r in ipairs(_fireLight.linkRows(canvas, entity)) do table.insert(rows, r) end
@@ -13401,27 +13699,12 @@ function schematicRefreshGlow()
     gdsGui_schematic_setGlow("mainCanvas", sys ~= nil and sys.systemType == "ELECTRICAL", { medium.style.unpowered })
 end
 
--- The live cabin-altitude RATE (fpm) typed into this canvas' own CONTROLLER
--- element (PRESSURIZATION's defaultProperties -- see SCHEMATIC_CATALOG),
--- or nil if there's no CONTROLLER placed yet, or its RATE property is
--- blank/non-numeric. CABIN ALT is deliberately not read here at all --
--- unlike RATE, it's a setpoint, not a tempo, and model/media/pressurization.lua's
--- own flow table only ever asks for a pace. Scans every element rather than
--- matching on label == "CONTROLLER" specifically: RATE is itself a property
--- key no other PRESSURIZATION catalog item's defaultProperties ever uses
--- (SAFETY VALVE/OUTFLOW VALVE/MANIFOLD/BLEED AIR SOURCE all have none), so
--- the match is already unambiguous without also checking which element it
--- came from.
+-- The cabin-altitude rate (fpm) this canvas' CONTROLLER is set to, or nil if
+-- there's none placed. Its altitude is deliberately not read here: it's a
+-- setpoint, not a tempo, and the flow table only ever asks for a pace.
 function _pressurizationControllerRateFPM(canvas)
-    if not canvas then return nil end
-    for _, e in ipairs(canvas.elements or {}) do
-        for _, p in ipairs(e.properties or {}) do
-            if type(p.key) == "string" and p.key:upper() == "RATE" then
-                return tonumber(p.value)
-            end
-        end
-    end
-    return nil
+    local controller = canvas and canvas.elements and _cabin.controller(canvas)
+    return controller and _cabin.setRate(controller) or nil
 end
 
 -- Re-derives mainCanvas' own flowStyle.speedPxPerSec from the live RATE
@@ -13559,16 +13842,13 @@ end
 -- real every time a PRESSURIZATION canvas opens/changes; it isn't re-tested
 -- here since it only ever reads this same function's own return value).
 function pressurizationControllerRateFPM_readsNumericRatePropertyTest()
-    local canvas = { elements = { { id = "ctlr1",
-        properties = { { key = "CABIN ALT", value = "8000" }, { key = "RATE", value = "750" } } } } }
-    return _pressurizationControllerRateFPM(canvas)
+    return _pressurizationControllerRateFPM({ elements = { { id = "ctlr1", spritePath = _CONTROLLER_SPRITE_PATH,
+        cabinSetRate = 750 } } })
 end
 
 function pressurizationControllerRateFPM_blankOrMissingReturnsNilTest()
-    local blank = _pressurizationControllerRateFPM({ elements = { { id = "ctlr1",
-        properties = { { key = "RATE", value = "" } } } } })
-    local missing = _pressurizationControllerRateFPM({ elements = {} })
-    return blank == nil and missing == nil
+    local other = _pressurizationControllerRateFPM({ elements = { { id = "x", cabinSetRate = 750 } } })
+    return other == nil and _pressurizationControllerRateFPM({ elements = {} }) == nil
 end
 
 function colorForPoweredNode_tieHigherVoltageWinsTest()
@@ -15490,7 +15770,8 @@ end
 -- live to every sink after; and needs no repair. OXYGEN's first gauge, before
 -- the gate, reads full pressure either way; past its regulator
 -- everything gets the set pressure. FIRE PROTECTION has one of everything in its
--- catalog, the detector's sensing loop included.
+-- catalog, the detector's sensing loop included. So does PRESSURIZATION, whose
+-- safety valve is on the supply's side of the gate, so live either way.
 function demoAircraftCircuitsTest()
     local aircraft = _buildDemoAircraft()
     if #aircraft.systems ~= #SCHEMATIC_CATALOG then return -1 end
@@ -15499,10 +15780,11 @@ function demoAircraftCircuitsTest()
         local branches, gauge = _DEMO_CIRCUITS[sys.systemType].branches, nil
         local hasGauge = _DEMO_CIRCUITS[sys.systemType].gauge ~= nil
         local isFire = sys.systemType == "FIRE PROTECTION"
-        local numElements = branches and 6 + #branches or isFire and 8 or 2
-        if #sys.elements ~= numElements or #sys.controls ~= (isFire and 2 or 1)
-           or #sys.wires ~= numElements - (isFire and 1 or 0) then return -100 - i end
-        for _, item in ipairs(isFire and SCHEMATIC_CATALOG[i].items or {}) do
+        local isCabin = sys.systemType == "PRESSURIZATION"
+        local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4 or 2
+        if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin) and 2 or 1)
+           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
+        for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
                 for _, e in ipairs(list) do if e.id == item.label .. "_1" then count = count + 1 end end
@@ -15536,7 +15818,7 @@ function demoAircraftCircuitsTest()
             end
             if gauge and states[gauge.id] ~= ModelSolver.POWERED then return -250 - i end
             for _, sink in ipairs(sinks) do
-                if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1) then return -300 - i end
+                if (states[sink.id] == ModelSolver.POWERED) ~= (detent == 1 or isCabin) then return -300 - i end
             end
             for _, w in ipairs(isFire and detent == 1 and sys.wires or {}) do -- agent runs away from the bottle, past the check valve too
                 local feedId = ModelSolver.wireFeed(graph, w.id, states, gates, { [source.id] = true })
@@ -15841,6 +16123,80 @@ function schematicFireTestSwitchTest()
     for _, path in ipairs({ _fireLight.SWITCH[1], _fireLight.SWITCH[2], "Sprites/control_testSwitchOnAmber.png" }) do
         if not love.filesystem.getInfo(path) then return -7 end
     end
+    return 1
+end
+
+-- A mode switch saved as a plain knob converts once, and the demo has one.
+function schematicModeSwitchTest()
+    local item = _demoCatalogItem("PRESSURIZATION", "MODE SWITCH")
+    if not item or item.spritePaths ~= _MODE_SWITCH_SPRITE_PATHS then return -1 end
+    local switch = { id = "MODE SWITCH_1", label = "MSWT", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
+    local sys = { systemType = "PRESSURIZATION", wires = {}, elements = {}, controls = { switch } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if not switch.spritePaths or switch.spritePaths[2] ~= _MODE_SWITCH_SPRITE_PATHS[2]
+       or math.abs(switch.radiusScale - 0.4) > 1e-9 or switch.detentIndex ~= 1 then return -2 end
+    local demo = _buildDemoCatalogSystem({ system = "PRESSURIZATION" }).controls[2]
+    if not demo or demo.id ~= "MODE SWITCH_1" or demo.spritePaths[1] ~= _MODE_SWITCH_SPRITE_PATHS[1] then return -3 end
+    for _, path in ipairs(_MODE_SWITCH_SPRITE_PATHS) do
+        if not love.filesystem.getInfo(path) then return -4 end
+    end
+    return 1
+end
+
+-- AUTO takes the cabin to the set altitude at the set rate, working the outflow
+-- valve itself; MANUAL follows the valve, at the limits; design mode stops it all.
+function schematicCabinAutoTest()
+    local e = { id = "c", spritePath = _CONTROLLER_SPRITE_PATH, cabinSetAlt = 1000, cabinSetRate = 500, cabinMaxAlt = 9000, cabinMaxRate = 3000 }
+    local valve = { id = "OUTFLOW VALVE_1", componentType = "gate", numDetents = 2, detentIndex = 0 }
+    local switch = { id = "MODE SWITCH_1", spritePaths = _MODE_SWITCH_SPRITE_PATHS, numDetents = 2, detentIndex = 0 }
+    local canvas = { mode = "control", elements = { e }, controls = { valve, switch } }
+    local function run(psi)
+        _cabin.sense(canvas, function() return psi end)
+        _cabin.step(canvas, 60) -- a minute
+        return string.format("%g %d%s", _cabin.alt(e), valve.detentIndex, valve.noOperate and "L" or "")
+    end
+    if run(45) ~= "500 1L" or run(45) ~= "1000 1L" or run(45) ~= "1000 1L" then return -1 end -- climbs, then holds venting
+    e.cabinSetAlt = 700
+    if run(45) ~= "700 1L" or math.abs(valve.openPercent - (50 - 50 / 6)) > 1e-9 then return -2 end -- descends part shut
+    if run(45) ~= "700 1L" or valve.openPercent ~= 50 then return -14 end
+    switch.detentIndex = 1 -- handed over balanced
+    if run(45) ~= "700 1" or _cabin.statusText(canvas, e) ~= "MANUAL  HOLDING" then return -15 end
+    _cabin.setOpenPercent(valve, 75)
+    if run(45) ~= "2200 1" or valve.statusText ~= "75% OPEN" then return -16 end -- half the rate limit
+    _cabin.setOpenPercent(valve, 25)
+    if run(45) ~= "700 1" then return -17 end
+    _cabin.setOpenPercent(valve, 10)
+    if run(nil) ~= "1000 1" then return -18 end -- no air: it can only leak out
+    e.cabinAlt, switch.detentIndex = 700, 0
+    if run(nil) ~= "700 0L" or _cabin.statusText(canvas, e) ~= "AUTO  NO AIR" then return -3 end
+    switch.detentIndex = 1 -- handed over shut
+    if run(45) ~= "0 0" or run(45) ~= "0 0" then return -4 end
+    valve.detentIndex = 1
+    if run(45) ~= "3000 1" or _cabin.statusText(canvas, e) ~= "MANUAL  CLIMBING" then return -5 end
+    run(45) run(45)
+    if run(45) ~= "9000 1" or _cabin.statusText(canvas, e) ~= "MANUAL  AT MAX" then return -6 end
+    -- A dump holds the valve open in either mode, air or not, up to the limit; AUTO recovers.
+    e.cabinAlt, e.cabinDump, valve.detentIndex = 0, true, 0
+    if run(nil) ~= "9000 1L" or _cabin.statusText(canvas, e) ~= "DUMP  CLIMBING" then return -11 end
+    switch.detentIndex = 0
+    if run(45) ~= "9000 1L" or _cabin.statusText(canvas, e) ~= "DUMP  AT MAX" then return -12 end
+    e.cabinDump = nil
+    if run(45) ~= "8500 1L" then return -13 end
+    e.cabinAlt, e.cabinDump, valve.detentIndex = 9000, true, 1
+    canvas.mode = "design"
+    if run(45) ~= "9000 1" then return -7 end
+    e.cabinDump = nil
+    canvas.mode, canvas.elements = "control", {}
+    valve.detentIndex = 0
+    _cabin.step(canvas, 1)
+    if valve.detentIndex ~= 0 or valve.noOperate then return -8 end -- no controller, no AUTO
+    -- Settings typed in as properties move over once, the limits making room.
+    local old = { id = "CONTROLLER_1", shapeType = "rect", x = 0, y = 0, w = 0.1, h = 0.1, spritePath = _CONTROLLER_SPRITE_PATH,
+        properties = { { key = "CABIN ALT", value = "12,000 FT" }, { key = "NOTE", value = "keep" }, { key = "RATE", value = "" } } }
+    local sys = { systemType = "PRESSURIZATION", wires = {}, controls = {}, elements = { old } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if _cabin.setAlt(old) ~= 12000 or _cabin.maxAlt(old) ~= 12000 or _cabin.setRate(old) ~= 500 then return -9 end
+    if #old.properties ~= 1 or old.properties[1].key ~= "NOTE" then return -10 end
     return 1
 end
 
@@ -17897,6 +18253,16 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicFireWarningLight_followsLinkedDetectors",
         ["funcName"]={"schematicFireWarningLightTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicModeSwitch_convertsAndShipsInDemo",
+        ["funcName"]={"schematicModeSwitchTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicCabinAuto_worksOutflowValve",
+        ["funcName"]={"schematicCabinAutoTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

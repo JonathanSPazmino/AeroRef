@@ -2898,6 +2898,9 @@ end
 -- drawn, tapped, overlap-checked or wired, but still counts toward the
 -- combination signature like any other control (e.g. an app-wide state such
 -- as the aircraft's gear position that snapshots must depend on).
+-- `noOperate = true` keeps it drawn and editable, but a control-mode tap does
+-- nothing: the app is moving it. `statusText` (a string) is drawn under its label
+-- in place of its position's name.
 function gdsGui_schematic_addControl(canvasName, id, x, y, positions, initialDetentIndex, label, callbackFunc, radiusScale, spritePaths, rotation, overlaySpritePath, defaultColor, colorDarkenMul, componentType, terminals)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
@@ -6171,7 +6174,7 @@ function gdsGui_schematic_openControlPositionMenu(canvasName, controlId)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
     local ctrl = _findControl(canvas, controlId)
-    if not ctrl or not ctrl.positions or #ctrl.positions == 0 then return end
+    if not ctrl or ctrl.noOperate or not ctrl.positions or #ctrl.positions == 0 then return end
     canvas._controlTapTargetId = controlId
     canvas.selectedControlId = controlId -- the usual selection frame while the menu is open
     gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(ctrl.label or controlId), ctrl.positions,
@@ -11321,7 +11324,7 @@ local function _drawControl(canvas, c, signature)
     local posName = (c.positions and c.positions[c.detentIndex + 1]) or tostring(c.detentIndex)
     -- Row 1: the label (name). Row 2: the control's current status (ON/OFF,
     -- OPEN/CLOSED, STBY, ...).
-    local text = (c.label or "") .. "\n" .. posName
+    local text = (c.label or "") .. "\n" .. (c.statusText or posName)
     local tc = globApp.themeTextColor or {1, 1, 1, 1}
     love.graphics.setColor(tc[1], tc[2], tc[3], _labelAlphaForZoom(canvas.zoom))
     -- See _drawElement's matching comment just above its own label draw —

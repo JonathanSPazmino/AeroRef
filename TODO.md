@@ -207,8 +207,8 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 15 of 38, 23 left). OXYGEN and FIRE PROTECTION
-are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+(38 elements, 44 catalog items; checked ones are done: 16 of 38, 22 left). OXYGEN, FIRE PROTECTION
+and PRESSURIZATION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
@@ -224,8 +224,16 @@ cutouts doubling as the FLOW sprite's "escaping air" zones (`_safetyValve.BODY`/
 circle -> rect, same as every other circle-to-sprite conversion), backfilled via
 `_convertLegacySchematicSystem`, and already live in the DEMO AIRCRAFT since `_DEMO_CIRCUITS.
 PRESSURIZATION` has used SAFETY VALVE as its `sink` all along — bumped `_DEMO_AIRCRAFT_REVISION`
-19 -> 20 so existing saved demo aircraft rebuild and pick up the new art. Suggested next: MODE
-SWITCH — the last PRESSURIZATION item, finishing that system:
+19 -> 20 so existing saved demo aircraft rebuild and pick up the new art. MODE SWITCH
+(PRESSURIZATION) is done: 3 concepts presented (rotary selector, toggle switch, split legend button),
+user picked the toggle — lever up at AUTO, down at MANUAL (`_MODE_SWITCH_SPRITE_PATHS`), now 4 x 4 like
+TEST SWITCH, backfilled for existing saves, and added to the DEMO AIRCRAFT, whose
+PRESSURIZATION system now has one of everything in its catalog (`_DEMO_AIRCRAFT_REVISION` 20 -> 24). In control mode it also works, with a
+CONTROLLER placed: the controller's sheet sets the cabin altitude and rate, up to the limits in its
+PROPERTIES menu, and at AUTO it works the outflow valve to get there; at MANUAL the user sets
+how far open the valve is on that sheet (50% holds the cabin);
+CABIN DUMP on the sheet holds it open over either (`_cabin`, main.lua). Suggested next: ENGINE — it covers two systems (FUEL, POWERPLANT)
+and finishes FUEL:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -245,7 +253,7 @@ SWITCH — the last PRESSURIZATION item, finishing that system:
 - [ ] ICE DETECTOR (ICE AND RAIN PROTECTION)
 - [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
 - [ ] IGNITION (POWERPLANT)
-- [ ] MODE SWITCH (PRESSURIZATION)
+- [x] MODE SWITCH (PRESSURIZATION)
 - [ ] OIL COOLER (POWERPLANT)
 - [ ] OIL FILTER (POWERPLANT)
 - [ ] PACK (AIR CONDITIONING)
