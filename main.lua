@@ -2538,11 +2538,11 @@ function _buildDemoAircraft()
     }
 end
 
--- Session-only backdoor for building/editing the shipped DEMO AIRCRAFT's own
+-- TEMPORARY backdoor for building/editing the shipped DEMO AIRCRAFT's own
 -- system content before release (see the "TESTING (DEV ONLY)" section of the
 -- Settings page, testingDemoEditToggled/testingExportDemoAircraftPressed)
--- -- deliberately NOT in appSettings: it always resets to false on the next
--- launch, so there's no persisted flag that could ship accidentally left on.
+-- -- kept between launches in appSettings.devDemoEditUnlocked while testing.
+-- REMOVE BOTH BEFORE RELEASE: a saved flag would otherwise stay on (TODO.md §5).
 -- true makes schematicSystemGallerySelected/schematicModeToggled/
 -- navGoToSystemSchematic all treat the demo aircraft's systems as perfectly
 -- ordinary (entitled, editable) ones -- ordinary DESIGN mode, ordinary DELETE,
@@ -8696,6 +8696,7 @@ function love.load()
     -- straight back into that exact page (and system/mode, for the canvas)
     -- instead of always landing on MainMenu first.
     if appSettings.schematicLastPage == nil then appSettings.schematicLastPage = false end
+    _devDemoEditUnlocked = appSettings.devDemoEditUnlocked == true -- TEMPORARY, see its own comment
     if appSettings.gearDown == nil then appSettings.gearDown = true end -- global gear: on the ground
     -- A user-chosen override for the ELECTRICAL medium's powered/unpowered
     -- display colors (see schematicPoweredColorChosen/
@@ -9480,8 +9481,7 @@ function love.load()
     -- editing the shipped DEMO AIRCRAFT's own system content (see
     -- _devDemoEditUnlocked's own comment, above SCHEMATIC_CATALOG). A plain
     -- "toggle" (not stickyToggle) so its own pressed/released visual always
-    -- reflects _devDemoEditUnlocked directly. Resets to released (off)
-    -- every launch along with the flag itself — never persisted.
+    -- reflects _devDemoEditUnlocked directly, as last left.
     local settingsRowY3 = settingsRowY2 + settingsLabelH
     gdsGui_outputTxtBox_create("testingDemoEditLabel", "Settings", nil,
         12, settingsRowY2, "LT", settingsLabelW, settingsLabelH,
@@ -9491,7 +9491,8 @@ function love.load()
         "Sprites/button_checkbox_pressed.png", "Sprites/button_checkbox_released.png",
         "Sprites/button_checkbox_deactivated.png",
         settingsBtnX, settingsRowY2, "RT", settingsCheckboxSize, settingsCheckboxSize,
-        "testingDemoEditToggled", globApp.BUTTON_STATES.RELEASED, true, "testingSettings"
+        "testingDemoEditToggled", _devDemoEditUnlocked and globApp.BUTTON_STATES.PRESSED or globApp.BUTTON_STATES.RELEASED,
+        true, "testingSettings"
     )
     -- Writes the DEMO AIRCRAFT's current (live, possibly just-edited) record
     -- to its own standalone save-dir file as plain Lua source (table.show,
@@ -9499,9 +9500,7 @@ function love.load()
     -- love.filesystem.getSaveDirectory() and hand-copy the systems you're
     -- happy with into _buildDemoCatalogSystem/_buildDemoAircraft's own
     -- source. Deliberately not an automatic source-file rewrite: a human
-    -- reviewing and pasting the result in is the actual safety step here,
-    -- same reasoning _devDemoEditUnlocked's own comment gives for keeping
-    -- that flag session-only.
+    -- reviewing and pasting the result in is the actual safety step here.
     gdsGui_outputTxtBox_create("testingExportDemoLabel", "Settings", nil,
         12, settingsRowY3, "LT", settingsLabelW, settingsLabelH,
         {1, 1, 1, 1}, "EXPORT DEMO AIRCRAFT", settingsFontSize, "testingSettings"
@@ -11777,12 +11776,14 @@ function resetAppForTesting()
 end
 
 -- TEMPORARY (testing only — remove before release, along with the toggle
--- above and _devDemoEditUnlocked itself): session-only, never persisted —
--- see _devDemoEditUnlocked's own comment for why. Toggling it doesn't touch
+-- above, _devDemoEditUnlocked itself and appSettings.devDemoEditUnlocked, which
+-- keeps it between launches). Toggling it doesn't touch
 -- anything already on screen; it only changes what the NEXT tap into a demo
 -- system does.
 function testingDemoEditToggled(newState)
     _devDemoEditUnlocked = (newState == globApp.BUTTON_STATES.PRESSED)
+    appSettings.devDemoEditUnlocked = _devDemoEditUnlocked
+    _saveAppSettings()
 end
 
 -- TEMPORARY (testing only — remove before release, along with the button

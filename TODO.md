@@ -431,6 +431,8 @@ SWITCH — the last PRESSURIZATION item, finishing that system:
       paywall, which took the page away before the hold-and-drag
 
 ## 5. Compliance & store readiness
+- [ ] Remove the TESTING (DEV ONLY) settings before release, including `_devDemoEditUnlocked` and its saved
+      `appSettings.devDemoEditUnlocked` (kept between launches for now, for testing)
 - [ ] Update `terms.txt` / privacy policy to cover payments, restore, and refunds
 - [ ] App Store privacy "nutrition label" update (does payment processing collect anything new?)
 - [ ] Screenshots + preview video per system for its own App Store listing section (ties to §2's hero animations)
