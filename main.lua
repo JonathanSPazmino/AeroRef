@@ -6473,6 +6473,8 @@ local function _openSystemIntoCanvas(systemId, mode)
         if canvas then
             local el = canvas.elements[#canvas.elements]
             el.voltage = e.voltage
+            el.voltageType = e.voltageType
+            el.groundDependent = e.groundDependent
             el.poweredColor = _deepCopyTable(e.poweredColor)
             el.shapePoints = _deepCopyTable(e.shapePoints)
             el.pipeRoutes = _deepCopyTable(e.pipeRoutes)
@@ -6496,6 +6498,9 @@ local function _openSystemIntoCanvas(systemId, mode)
         if canvas then
             local ctrl = canvas.controls[#canvas.controls]
             ctrl.voltage = c.voltage
+            ctrl.voltageType = c.voltageType
+            ctrl.groundDependent = c.groundDependent
+            ctrl.properties = _deepCopyTable(c.properties)
             ctrl.poweredColor = _deepCopyTable(c.poweredColor)
             ctrl.relayOf = c.relayOf
             ctrl.linkedLights = _deepCopyTable(c.linkedLights)
@@ -8238,15 +8243,20 @@ function schematicGalleryRearrangeTest()
     local x1, y1 = tileCenter(1)
     local x2, y2 = tileCenter(2)
 
-    -- A plain tap (no hold) still selects, same as before this feature --
-    -- "A" isn't a real catalog type, so schematicSystemGallerySelected's own
-    -- not-a-catalog-type guard (`if not aircraft or not
-    -- _findCatalogEntryForType(systemId) then return end`) makes this a
-    -- harmless no-op, just enough to prove the ordinary tap path (not
-    -- rearrange) still runs it at all.
+    -- A plain tap (no hold) still selects, same as before this feature. The
+    -- real handler is swapped for a recorder: it would read "A" as a locked
+    -- system type and leave for the paywall, taking the page away from the
+    -- hold-and-drag below.
+    local priorOnSelect = gallery.onSelect
+    local tappedId
+    _unitTestGallerySelected = function(_, id) tappedId = id end
+    gallery.onSelect = "_unitTestGallerySelected"
     gdsGui_schematicGallery_pressed("unitTestTouch", x1, y1)
     gdsGui_schematicGallery_released("unitTestTouch", x1, y1)
-    local plainTapDidNotRearrange = (aircraft.systemGalleryOrder[1] == priorOrder[1])
+    gallery.onSelect = priorOnSelect
+    _unitTestGallerySelected = nil
+    local plainTapDidNotRearrange = tappedId == "A"
+        and (aircraft.systemGalleryOrder[1] == priorOrder[1])
         and gallery.dragKind == nil
 
     -- Hold tile 1 past the threshold...
@@ -16390,7 +16400,7 @@ function schematicPumpCatalogPortsTest()
             end
         end
     end
-    if pumps ~= 2 then return -2 end
+    if pumps == 0 then return -2 end
     local savedPump = { componentType = "source", overlaySpritePath = _GENERATOR_OVERLAY_SPRITE_PATH }
     if not _isUnportedFluidPump({ systemType = "FUEL" }, savedPump) then return -3 end
     if not _isUnportedFluidPump({ systemType = "HYDRAULIC" }, savedPump) then return -4 end

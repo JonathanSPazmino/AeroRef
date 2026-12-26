@@ -423,13 +423,12 @@ SWITCH — the last PRESSURIZATION item, finishing that system:
       regulator, tanks) in the iOS-style sheet instead of the property grid
 - [x] Let the user link fire detectors to a FIRE WARNING LIGHT, and warning lights to a TEST SWITCH, from
       their PROPERTIES menus
-- [ ] GROUND SWITCH DEPENDENT looks lost when a system is reopened: it's saved on the element/control, but
-      `_openSystemIntoCanvas` (main.lua) never copies `groundDependent` back. Found by reading the code,
-      not yet reproduced in the app
-- [ ] Fix the `schematicPump_everyPumpHasPorts` unit test: it expects 2 pumps in the catalog, but there are
-      3 since POWERPLANT's OIL PUMP
-- [ ] Fix the `schematicGallery_holdThenDragRearrangesAndPersists` unit test, failing since
-      commit 35843e8 or earlier; cause not yet looked into
+- [x] GROUND SWITCH DEPENDENT was lost when a system was reopened, along with a source's VDC/VAC TYPE,
+      custom properties on controls, and snapshots keyed only on GEAR: `_openSystemIntoCanvas` (main.lua)
+      now copies them all back
+- [x] Fix the `schematicPump_everyPumpHasPorts` unit test: it no longer expects an exact number of pumps
+- [x] Fix the `schematicGallery_holdThenDragRearrangesAndPersists` unit test: its plain tap was opening the
+      paywall, which took the page away before the hold-and-drag
 
 ## 5. Compliance & store readiness
 - [ ] Update `terms.txt` / privacy policy to cover payments, restore, and refunds
