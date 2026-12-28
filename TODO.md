@@ -207,8 +207,8 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 16 of 38, 22 left). OXYGEN, FIRE PROTECTION
-and PRESSURIZATION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+(38 elements, 44 catalog items; checked ones are done: 17 of 38, 21 left). OXYGEN, FIRE PROTECTION,
+PRESSURIZATION and FUEL are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
@@ -232,8 +232,12 @@ PRESSURIZATION system now has one of everything in its catalog (`_DEMO_AIRCRAFT_
 CONTROLLER placed: the controller's sheet sets the cabin altitude and rate, up to the limits in its
 PROPERTIES menu, and at AUTO it works the outflow valve to get there; at MANUAL the user sets
 how far open the valve is on that sheet (50% holds the cabin);
-CABIN DUMP on the sheet holds it open over either (`_cabin`, main.lua). Suggested next: ENGINE — it covers two systems (FUEL, POWERPLANT)
-and finishes FUEL:
+CABIN DUMP on the sheet holds it open over either (`_cabin`, main.lua). ENGINE (FUEL, POWERPLANT) is done: a turbine
+engine cut open and seen from above, now 13 x 8 and placed with its inlet up, a port on each side of its combustor. While fuel or oil reaches it in control mode the
+compressor stages turn, the burner cans glow red and the turbine stages turn four times as fast
+(`_engine`, main.lua; drawn by the library's `gdsGui_schematic_setRotorSprite`). Saved engines grow
+to the new size clear of their neighbors where there's room (`_engine.grow`), and
+`_DEMO_AIRCRAFT_REVISION` went 24 -> 29:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -244,7 +248,7 @@ and finishes FUEL:
 - [x] CONTROLLER (PRESSURIZATION)
 - [x] CREW MASK (OXYGEN)
 - [x] DISCHARGE NOZZLE (FIRE PROTECTION)
-- [ ] ENGINE (FUEL, POWERPLANT)
+- [x] ENGINE (FUEL, POWERPLANT)
 - [ ] FEEL COMPUTER (FLIGHT CONTROLS)
 - [x] FIRE BOTTLE (FIRE PROTECTION)
 - [x] FIRE DETECTOR (FIRE PROTECTION)

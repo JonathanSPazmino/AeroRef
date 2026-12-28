@@ -1139,6 +1139,95 @@ _safetyValve = {
 gdsGui_schematic_setControlFluidSprite(_safetyValve.BODY, _safetyValve.FLOW)
 _airOutlet.flowBodies[_safetyValve.BODY] = true
 
+-- ENGINE (FUEL and POWERPLANT): a turbine engine cut open and seen from above,
+-- intake on the left. While fuel or oil reaches it, its three compressor stages
+-- turn slowly, its burner cans glow red whatever the medium's color, and its two
+-- turbine stages turn four times as fast. Its two ports are on the
+-- combustor casing, one each side, level with a grid line at its 13 x 8 size.
+_engine = {
+    BODY = "Sprites/element_engine.png",
+    GLOW = "Sprites/element_engineGlow.png",
+    COMPRESSOR_BLADE = "Sprites/element_engineCompressorBlade.png",
+    TURBINE_BLADE = "Sprites/element_engineTurbineBlade.png",
+    COMPRESSOR_RPS = 0.06, TURBINE_RPS = 0.24,
+    GRID_W = 13, GRID_H = 8, -- length by width; placed with its inlet up, so 8 across and 13 tall
+    PLACED_ROTATION = 90,
+    TERMINALS = { { x = 1 / 13, y = -0.3667, exitX = 0, exitY = -1 }, { x = 1 / 13, y = 0.3667, exitX = 0, exitY = 1 } },
+    -- Sizes and ports the artwork had before, each told by where along it its first
+    -- port was; the last had just one, at its center.
+    PAST_SIZES = { { gridW = 9, gridH = 6, portX = 5 / 9 - 0.5 }, { gridW = 11, gridH = 10, portX = 6 / 11 - 0.5 },
+        { gridW = 13, gridH = 8, portX = 0 } },
+}
+-- Places in the artwork's own 1620 x 1080 drawing.
+function _engine.stage(x, w, r, isTurbine)
+    return { x = x / 1620, w = w / 1620, r = r / 1080, blades = 12,
+        sprite = isTurbine and _engine.TURBINE_BLADE or _engine.COMPRESSOR_BLADE,
+        rps = isTurbine and _engine.TURBINE_RPS or _engine.COMPRESSOR_RPS }
+end
+_engine.STAGES = { _engine.stage(330, 112, 372), _engine.stage(500, 100, 334), _engine.stage(660, 90, 298),
+    _engine.stage(1190, 78, 292, true), _engine.stage(1310, 78, 330, true) }
+gdsGui_schematic_setRotorSprite(_engine.BODY, { stages = _engine.STAGES, glowSprite = _engine.GLOW,
+    halo = { x = 940 / 1620, y = 0.5, rx = 290 / 1620, ry = 430 / 1080, color = { 1, 0.1, 0.03 } } })
+_airOutlet.flowBodies[_engine.BODY] = true
+
+-- The size e was saved at, if it's an engine that needs its current one.
+function _engine.pastSize(sys, e)
+    if e.spritePath == _engine.BODY then
+        local port = type(e.terminals) == "table" and e.terminals[1]
+        for _, size in ipairs(_engine.PAST_SIZES) do
+            if port and math.abs((port.x or 0) - size.portX) < 1e-6 then return size end
+        end
+    elseif (sys.systemType == "FUEL" or sys.systemType == "POWERPLANT") and e.shapeType == "rect"
+       and not e.spritePath and tostring(e.id):find("^ENGINE_%d+$") then
+        return { gridW = 3, gridH = 2 }
+    end
+end
+
+-- An engine saved at gridW x gridH, made its current size about the same center, or
+-- as near to it as clears sys's other items; about the center if nowhere does.
+function _engine.grow(sys, e, gridW, gridH)
+    if gridW == _engine.GRID_W and gridH == _engine.GRID_H then return end
+    local canvasW, canvasH = _demoCanvasSize()
+    local function box(o, x, y) -- pixels: center and half size, as it sits turned
+        if not o.w then
+            local half = (o.radiusScale or 1) * 0.045 * math.min(canvasW, canvasH)
+            return o.x * canvasW, o.y * canvasH, half, half
+        end
+        local halfW, halfH = o.w * canvasW / 2, o.h * canvasH / 2
+        local cx, cy = (x or o.x) * canvasW + halfW, (y or o.y) * canvasH + halfH
+        if (o.rotation or 0) % 180 == 90 then halfW, halfH = halfH, halfW end
+        return cx, cy, halfW, halfH
+    end
+    local stepX, stepY = e.w / gridW, e.h / gridH -- one grid square
+    local homeX = e.x - stepX * (_engine.GRID_W - gridW) / 2
+    local homeY = e.y - stepY * (_engine.GRID_H - gridH) / 2
+    e.w, e.h = stepX * _engine.GRID_W, stepY * _engine.GRID_H
+    local function isClear(x, y)
+        local cx, cy, halfW, halfH = box(e, x, y)
+        if cx - halfW < -0.01 or cy - halfH < -0.01 or cx + halfW > canvasW + 0.01 or cy + halfH > canvasH + 0.01 then return false end
+        for _, list in ipairs({ sys.elements, sys.controls or {} }) do
+            for _, o in ipairs(list) do
+                if o ~= e and not o.hidden and o.x and o.y then
+                    local ox, oy, oHalfW, oHalfH = box(o)
+                    if math.abs(cx - ox) < halfW + oHalfW - 0.01 and math.abs(cy - oy) < halfH + oHalfH - 0.01 then return false end
+                end
+            end
+        end
+        return true
+    end
+    local bestX, bestY, best
+    for i = -12, 12 do
+        for j = -12, 12 do
+            local d = i * i + j * j
+            if (not best or d < best) and isClear(homeX + i * stepX, homeY + j * stepY) then
+                bestX, bestY, best = homeX + i * stepX, homeY + j * stepY, d
+            end
+        end
+    end
+    e.x = bestX or math.max(0, math.min(1 - e.w, homeX))
+    e.y = bestY or math.max(0, math.min(1 - e.h, homeY))
+end
+
 -- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
 -- sprays, in the feeding duct's color, only while agent reaches it.
 _dischargeNozzle = {
@@ -1753,7 +1842,9 @@ local SCHEMATIC_CATALOG = {
           presets = { {"CLOSED", "OPEN"}, {"CLOSED", "OPEN", "AUTO"} },
           spritePaths = _FLUID_VALVE_SPRITE_PATHS, gridSize = 2, componentType = "gate", terminals = _FLUID_VALVE_TERMINALS },
         { label = "ENGINE", abbrev = "ENGN", kind = "element", shapeType = "rect",
-          defaultProperties = {"FUEL FLOW"}, gridW = 3, gridH = 2, componentType = "sink" },
+          spritePath = _engine.BODY, terminals = _engine.TERMINALS,
+          defaultProperties = {"FUEL FLOW"}, gridW = _engine.GRID_W, gridH = _engine.GRID_H,
+          rotation = _engine.PLACED_ROTATION, componentType = "sink" },
     }},
     { system = "PNEUMATICS", pipeConnectors = "DUCT", items = {
         -- The engine/APU's own bleed air supply — always "there" whenever
@@ -2036,7 +2127,7 @@ local SCHEMATIC_CATALOG = {
         -- engine's own bearings and galleries and never returns to this
         -- circuit the same way, same "consuming end" role FUEL's own ENGINE
         -- plays one system over, componentType "sink" either way. shapeType
-        -- "rect" reuses FUEL's own ENGINE look rather than inventing new art.
+        -- "rect" with FUEL's own ENGINE artwork.
         -- defaultProperties = {"OIL PRESSURE REQUIREMENT"} asks for this
         -- engine's own minimum operating oil pressure right on the placement
         -- grid, same free-text row ACTUATOR's own "PSI REQUIREMENT" already
@@ -2044,7 +2135,9 @@ local SCHEMATIC_CATALOG = {
         -- deliberate scope limit RELIEF VALVE/SAFETY VALVE's own comments
         -- already explain for their own systems.
         { label = "ENGINE", abbrev = "PPEN", kind = "element", shapeType = "rect",
-          defaultProperties = {"OIL PRESSURE REQUIREMENT"}, gridW = 3, gridH = 2, componentType = "sink" },
+          spritePath = _engine.BODY, terminals = _engine.TERMINALS,
+          defaultProperties = {"OIL PRESSURE REQUIREMENT"}, gridW = _engine.GRID_W, gridH = _engine.GRID_H,
+          rotation = _engine.PLACED_ROTATION, componentType = "sink" },
         -- Deliberately untagged, same reasoning this system's own header
         -- comment gives -- the engine-start sequence itself, not a flow
         -- node: nothing current/fluid passes THROUGH a starter motor's own
@@ -2425,7 +2518,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 24
+_DEMO_AIRCRAFT_REVISION = 29
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2533,7 +2626,10 @@ function _buildDemoCatalogSystem(catalogEntry)
     -- gate so its pipe runs straight; one on top (BATTERY) sits below it, and one
     -- at the bottom (FIRE BOTTLE) above.
     local GAP, gateHalf = 4, gate.gridSize / 2
+    local function acrossW(item) return item.rotation == 90 and item.gridH or item.gridW end
     local function offsetY(item)
+        -- On its side (ENGINE), its 2nd port faces left, toward the gate.
+        if item.rotation == 90 then return -item.terminals[2].x * item.gridW end
         local port = item.terminals and item.terminals[1]
         if not port then return 0 end
         if port.exitY ~= 0 then return -3 * port.exitY - port.y * item.gridH end
@@ -2542,7 +2638,7 @@ function _buildDemoCatalogSystem(catalogEntry)
     local BRANCH_SPACING = 7 -- a 4-tall mask, its two-line label, and some air
     local branchW = 0
     for _, item in ipairs(branches) do branchW = math.max(branchW, item.gridW) end
-    local downstreamW = sink and sink.gridW or (mCols + GAP + branchW)
+    local downstreamW = sink and acrossW(sink) or (mCols + GAP + branchW)
     if checkValve then downstreamW = downstreamW + checkValve.gridW + GAP end
     if cabin then downstreamW = 0 end
     local cabinY = cabin and 1 - BRANCH_SPACING -- its upper tube, a unit above, runs straight to the safety valve
@@ -2564,7 +2660,7 @@ function _buildDemoCatalogSystem(catalogEntry)
             spritePath = item.spritePath, componentType = item.componentType, terminals = copyList(item.terminals),
             x = toX(centerUnits - item.gridW / 2), y = toY(y - item.gridH / 2),
             w = item.gridW * 2 / canvasW, h = item.gridH * 2 / canvasH,
-            rotation = 0, defaultColor = gray(), properties = {}, voltage = voltage,
+            rotation = item.rotation or 0, defaultColor = gray(), properties = {}, voltage = voltage,
         }
         table.insert(sys.elements, e)
         return e
@@ -2608,9 +2704,9 @@ function _buildDemoCatalogSystem(catalogEntry)
             table.insert(links, { gateId, c.id, 2, 1 })
             left, feedId = left + checkValve.gridW + GAP, c.id
         end
-        local out = addElement(sink, left + sink.gridW / 2)
+        local out = addElement(sink, left + acrossW(sink) / 2)
         out.loads = copyList(circuit.loads)
-        table.insert(links, { feedId, out.id, 2, out.terminals and 1 })
+        table.insert(links, { feedId, out.id, 2, out.terminals and (sink.rotation == 90 and 2 or 1) })
     else
         local left, feedId, feedPort = gateHalf + GAP, gateId, 2
         if regulator then
@@ -3812,6 +3908,21 @@ function _convertLegacySchematicSystem(sys, report)
             e.shapeType = "rect"
             e.spritePath = _safetyValve.BODY
             bump("updated safety valve(s) to valve artwork")
+        end
+        -- Engines saved while they were a plain 3 x 2 box, told apart the same way,
+        -- or at one of the artwork's past sizes. Turned however they were.
+        local pastEngine = _engine.pastSize(sys, e)
+        if pastEngine then
+            e.spritePath = _engine.BODY
+            e.terminals = copyPorts(_engine.TERMINALS)
+            if pastEngine.portX == 0 then -- addWire puts these on the nearer port
+                for _, w in ipairs(sys.wires or {}) do
+                    if w.fromElementId == e.id then w.fromTerminal = nil end
+                    if w.toElementId == e.id then w.toTerminal = nil end
+                end
+            end
+            if e.x and e.y and e.w and e.h then _engine.grow(sys, e, pastEngine.gridW, pastEngine.gridH) end
+            bump("updated engine(s) to turbine engine artwork")
         end
         -- Fire bottles saved while they were a 3 x 3 circle, told apart the
         -- same way: now 4 x 4 about the same center.
@@ -7378,7 +7489,7 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
     if item.kind == "element" then
         gdsGui_schematic_armElementPlacement(canvasName, item.shapeType, item.abbrev or item.label, nil, item.label,
             item.defaultProperties, item.spritePath, item.gridW, item.gridH, item.componentType, item.terminals,
-            item.suggestedName)
+            item.suggestedName, item.rotation)
     elseif item.kind == "load" then
         -- Not a placement at all — see the catalog entry's own comment
         -- (ELECTRICAL's LIGHT/MOTOR/HEATER). Asks which bus this new load
@@ -16411,6 +16522,49 @@ function schematicReliefValveTest()
     return 1
 end
 
+-- An engine saved as a plain box, or at a past size, converts once, clear of its neighbors, runs only
+-- while something reaches it, and its turbine turns faster than its compressor.
+function schematicEngineTest()
+    for _, systemType in ipairs({ "FUEL", "POWERPLANT" }) do
+        local item = _demoCatalogItem(systemType, "ENGINE")
+        if not item or item.spritePath ~= _engine.BODY or item.gridW ~= 13 or item.gridH ~= 8
+           or item.rotation ~= 90 then return -1 end
+        local canvasW, canvasH = _demoCanvasSize()
+        local w, h = 6 / canvasW, 4 / canvasH
+        local function engine() return { id = "ENGINE_1", shapeType = "rect", componentType = "sink", x = 0.5, y = 0.5, w = w, h = h } end
+        local alone, crowded, old, older, latest = engine(), engine(), engine(), engine(), engine()
+        local wire = { id = "w", fromElementId = "FUEL TANK_1", toElementId = "ENGINE_1", toTerminal = 1 }
+        for i, e in ipairs({ older, old, latest }) do
+            local size = _engine.PAST_SIZES[i]
+            e.spritePath, e.terminals = _engine.BODY, { { x = size.portX, y = -0.3667 } }
+            e.w, e.h = w * size.gridW / 3, h * size.gridH / 2
+            e.x, e.y = 0.5 + (w - e.w) / 2, 0.5 + (h - e.h) / 2
+        end
+        local near = { id = "FUEL TANK_1", shapeType = "rect", x = 0.5 - 2 * w, y = 0.5, w = w, h = h }
+        for _, elements in ipairs({ { alone }, { crowded, near }, { old }, { older }, { latest } }) do
+            local sys = { systemType = systemType, wires = { wire }, controls = {}, elements = elements }
+            for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+        end
+        if alone.spritePath ~= _engine.BODY or #alone.terminals ~= 2 then return -2 end
+        for _, e in ipairs({ alone, old, older, latest }) do
+            if math.abs(e.w - 13 / 3 * w) > 1e-9 or math.abs(e.h - 4 * h) > 1e-9
+               or math.abs(e.x - (0.5 - 5 / 3 * w)) > 1e-9 or math.abs(e.y - (0.5 - 1.5 * h)) > 1e-9 then return -3 end
+        end
+        if crowded.x < near.x + near.w - 1e-4 and crowded.y < near.y + near.h - 1e-4
+           and crowded.y + crowded.h > near.y + 1e-4 then return -4 end
+        if wire.toTerminal or #latest.terminals ~= 2 then return -9 end
+        _airOutlet.updateFlow({ elements = { alone } }, { ENGINE_1 = { src = true } })
+        if alone.fluidHidden then return -5 end
+        _airOutlet.updateFlow({ elements = { alone } }, {})
+        if not alone.fluidHidden then return -6 end
+    end
+    if #_engine.STAGES ~= 5 or _engine.STAGES[4].rps <= _engine.STAGES[1].rps then return -7 end
+    for _, path in ipairs({ _engine.BODY, _engine.GLOW, _engine.COMPRESSOR_BLADE, _engine.TURBINE_BLADE }) do
+        if not love.filesystem.getInfo(path) then return -8 end
+    end
+    return 1
+end
+
 -- An actuator saved as a circle becomes the 5-wide art once, and its rod
 -- follows the pressure reaching it; other elements keep their own art.
 function schematicActuatorTest()
@@ -18308,6 +18462,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicAirOutlet_ventArtAndFlow",
         ["funcName"]={"schematicAirOutletTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicEngine_growsClearAndRunsOnFlow",
+        ["funcName"]={"schematicEngineTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

@@ -3086,6 +3086,26 @@ function gdsGui_schematic_setElementTrueColorSprite(bodySpritePath, colorSpriteP
     _pipes.trueColorSprites[bodySpritePath] = colorSpritePath
 end
 
+-- Makes a body sprite a machine seen from the side of its shaft, its bladed
+-- stages turning about that shaft while it runs: in control mode, with the
+-- app's entity.fluidHidden false. It draws gray whatever its medium's color. spec:
+--   stages     { { x =, w =, r =, blades =, sprite =, rps = }, ... }: center, width
+--              and tip radius as fractions of the box, blade count, one blade's
+--              art (its box is the stage's width by one blade spacing), rev/s
+--   glowSprite (optional) drawn over the body in its own colors while running
+--   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
+--              behind the body while running
+_pipes.rotors = {}
+_pipes.rotorTime = setmetatable({}, { __mode = "k" }) -- element -> seconds run; never saved
+function gdsGui_schematic_setRotorSprite(bodySpritePath, spec)
+    _pipes.rotors[bodySpritePath] = spec
+    _pipes.neutralControlSprites[bodySpritePath] = true
+end
+
+function _pipes.isRotorRunning(canvas, e)
+    return canvas.mode == "control" and _pipes.rotors[e.spritePath or ""] ~= nil and e.fluidHidden == false
+end
+
 -- Gives an element's body sprite a kind of line of its own (e.g. a detector's
 -- sensing loop): its ports take only lines of that kind, run to another such
 -- element or back to the same one, and nothing else on the canvas takes them.
@@ -3239,7 +3259,8 @@ end
 -- Still just a pre-fill, not a reserved/enforced value — NAME stays free
 -- text, and _labelInUse's own uniqueness check (same as any other name)
 -- still fires if it's left as-is on a second placement.
-function gdsGui_schematic_armElementPlacement(canvasName, shapeType, label, defaultColor, idPrefix, defaultPropertyKeys, spritePath, gridW, gridH, componentType, terminals, suggestedName)
+-- rotation (optional, defaults to 0): degrees (0/90/180/270) it's placed turned to.
+function gdsGui_schematic_armElementPlacement(canvasName, shapeType, label, defaultColor, idPrefix, defaultPropertyKeys, spritePath, gridW, gridH, componentType, terminals, suggestedName, rotation)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
     -- At most one of pendingPlacement/pendingConnectorColor/
@@ -3252,7 +3273,7 @@ function gdsGui_schematic_armElementPlacement(canvasName, shapeType, label, defa
     canvas.pendingPlacement = { kind = "element", shapeType = shapeType, label = label,
         defaultColor = defaultColor, idPrefix = idPrefix or label, defaultPropertyKeys = defaultPropertyKeys,
         spritePath = spritePath, gridW = gridW, gridH = gridH,
-        componentType = componentType, terminals = terminals, suggestedName = suggestedName }
+        componentType = componentType, terminals = terminals, suggestedName = suggestedName, rotation = rotation }
 end
 
 -- spritePaths, overlaySpritePath (both optional): see
@@ -7095,6 +7116,50 @@ local function _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, rotationDeg,
     end
 end
 
+-- The moving and lit parts of a setRotorSprite body: its halo (isUnder, before the
+-- body), else its glow and blades. A stage is a drum seen side on, so a blade
+-- at angle t sits at r * sin(t) and shows cos(t) of its depth; those facing away
+-- are hidden. Does nothing for any other element.
+function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder)
+    local spec = _pipes.rotors[e.spritePath or ""]
+    if not spec or (isUnder and not (isRunning and spec.halo)) then return end
+    local seconds = _pipes.rotorTime[e] or 0
+    local pulse = 0.86 + 0.14 * math.sin(seconds * 5)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    if isUnder then
+        local halo = spec.halo
+        love.graphics.setColor(halo.color[1], halo.color[2], halo.color[3], 0.055 * pulse * a)
+        for i = 1, 5 do
+            love.graphics.ellipse("fill", (halo.x - 0.5) * ew, (halo.y - 0.5) * eh,
+                halo.rx * (0.5 + i * 0.1) * ew, halo.ry * (0.5 + i * 0.1) * eh)
+        end
+    else
+        if isRunning and spec.glowSprite then
+            _drawElementSprite(spec.glowSprite, -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a * pulse)
+        end
+        for _, stage in ipairs(spec.stages) do
+            local image = _loadElementSprite(stage.sprite)
+            local iw, ih = image:getDimensions()
+            local step = 2 * math.pi / stage.blades
+            local depth = step * stage.r * eh * 0.92
+            for i = 0, stage.blades - 1 do
+                local angle = 0.1 + i * step + seconds * stage.rps * 2 * math.pi
+                local facing = math.cos(angle)
+                if facing > 0.03 then
+                    local shade = 0.5 + 0.5 * facing
+                    love.graphics.setColor(r * shade, g * shade, b * shade, a)
+                    love.graphics.draw(image, (stage.x - 0.5) * ew, stage.r * eh * 0.968 * math.sin(angle), 0,
+                        stage.w * ew / iw, depth * facing / ih, iw / 2, ih / 2)
+                end
+            end
+        end
+    end
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 -- Draws canvas.backgroundImagePath (see gdsGui_schematic_setBackgroundImage)
 -- scaled, at the reference zoom/pan (zoom 1, pan 0 — the "whole canvas box
 -- fits exactly in the viewport" state, see _MIN_ZOOM), to exactly fill the
@@ -7490,9 +7555,14 @@ local function _drawElement(canvas, e, signature)
                 path = not e.fluidHidden and topCut < 1 and (e.fluidSpritePath or _pipes.controlFluidSprites[path]) or nil
             else
                 local gray = _pipes.wallGray()
+                -- A rotor's blades need more light than a dark theme's pipe walls to read.
+                if _pipes.rotors[path] then gray = math.max(gray, globApp.themeIsDark == false and 0 or _DEFAULT_COLOR[1]) end
                 r, g, b = gray, gray, gray
             end
+            local isRunning = _pipes.isRotorRunning(canvas, e)
+            if not isHalo then _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, true) end
             if path then _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, e.rotation, topCut) end
+            if not isHalo then _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning) end
             local colorPath = not isHalo and _pipes.trueColorSprites[e.spritePath]
             if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)
@@ -11978,7 +12048,9 @@ function gdsGui_schematic_pressed(touchId, x, y)
             if isElementPlacement then
                 local px, py = _toPixel(canvas, fracX, fracY)
                 local pw, ph = wFrac * canvas.contentW * canvas.zoom, hFrac * canvas.contentH * canvas.zoom
-                candCx, candCy, candHalfX, candHalfY = px + pw / 2, py + ph / 2, pw / 2, ph / 2
+                candCx, candCy = px + pw / 2, py + ph / 2
+                if _isQuarterTurnRotation(canvas.pendingPlacement.rotation) then pw, ph = ph, pw end
+                candHalfX, candHalfY = pw / 2, ph / 2
             else
                 candCx, candCy = _toPixel(canvas, fracX, fracY)
                 candHalfX = canvas.controlRadius * canvas.zoom * _controlGridRadiusScale(canvas, canvas.pendingPlacement.gridSize)
@@ -12026,6 +12098,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
                 -- back to the plain "<label>_<N>" auto-increment regardless
                 -- of what the catalog item actually asked for.
                 suggestedName = canvas.pendingPlacement.suggestedName,
+                rotation = canvas.pendingPlacement.rotation,
             }
             -- Every tap-to-place item (element or control — never an
             -- annunciator, which has no canvas position to tap for and
@@ -13212,6 +13285,9 @@ function gdsGui_schematic_update(dt)
     for _, canvas in ipairs(globApp.objects.schematics) do
         if canvas.page == activePageName and canvas.mode == "control" then
             canvas._overlayAnimAngle = (canvas._overlayAnimAngle or 0) + dt * _OVERLAY_SPIN_RADPS
+            for _, e in ipairs(canvas.elements) do
+                if _pipes.isRotorRunning(canvas, e) then _pipes.rotorTime[e] = (_pipes.rotorTime[e] or 0) + dt end
+            end
         end
         if canvas.page ~= activePageName then goto continue end
         _pollMenuHoldToConfirm(canvas, dt)
@@ -13614,6 +13690,7 @@ local function _drawMiniDiagram(elements, wires, controls, tx, ty, tw, th, alpha
         local ca = c[4] * alpha
         if e.spritePath then
             _drawElementSprite(e.spritePath, ex, ey, ew, eh, c[1], c[2], c[3], ca, e.rotation)
+            _pipes.drawRotor(e, ex, ey, ew, eh, c[1], c[2], c[3], ca)
         elseif e.shapePoints then
             love.graphics.push()
             love.graphics.translate(ex + ew / 2, ey + eh / 2)
@@ -13824,6 +13901,7 @@ function gdsGui_schematicHeroPreview_draw(elements, wires, controls, tx, ty, tw,
         local c = e.defaultColor or _DEFAULT_COLOR
         if e.spritePath then
             _drawElementSprite(e.spritePath, ex, ey, ew, eh, c[1], c[2], c[3], c[4], e.rotation)
+            _pipes.drawRotor(e, ex, ey, ew, eh, c[1], c[2], c[3], c[4])
         elseif e.shapePoints then
             love.graphics.push()
             love.graphics.translate(ex + ew / 2, ey + eh / 2)
