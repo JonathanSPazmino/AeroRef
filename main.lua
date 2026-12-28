@@ -1242,7 +1242,9 @@ function _growSavedElement(sys, e, gridW, gridH, toW, toH)
     local function box(o, x, y) -- pixels: center and half size, as it sits turned
         if not o.w then
             local half = (o.radiusScale or 1) * 0.045 * math.min(canvasW, canvasH)
-            return o.x * canvasW, o.y * canvasH, half, half
+            local halfH = half * gdsGui_schematic_controlHeightRatio(o.spritePaths)
+            if (o.rotation or 0) % 180 == 90 then half, halfH = halfH, half end
+            return o.x * canvasW, o.y * canvasH, half, halfH
         end
         local halfW, halfH = o.w * canvasW / 2, o.h * canvasH / 2
         local cx, cy = (x or o.x) * canvasW + halfW, (y or o.y) * canvasH + halfH
@@ -1315,6 +1317,44 @@ _pitotHeat = {
 }
 gdsGui_schematic_setElementTrueColorSprite(_pitotHeat.SPRITES[2], _pitotHeat.HOT)
 gdsGui_schematic_setRotorSprite(_pitotHeat.SPRITES[2], { isTinted = true, glowSprite = _pitotHeat.GLOW, pulseDepth = 0.6 })
+
+-- WINDSHIELD HEAT (ICE AND RAIN PROTECTION): the whole windshield, WIDTH of the canvas
+-- across, which is the jet background's nose where its cockpit is. It has 2, 4 or 6
+-- panes, chosen as it's placed or in its PROPERTIES menu; its sprites say how many. ON
+-- turns them red, as PITOT HEAT.
+_windshieldHeat = { WIDTH = 190 / 1080, HEIGHT_RATIO = 6 / 16, PANES = { 2, 4, 6 }, SPRITES = {} }
+for _, n in ipairs(_windshieldHeat.PANES) do
+    local art = "Sprites/control_windshieldHeat" .. n
+    _windshieldHeat.SPRITES[n] = { art .. "Off.png", art .. "On.png" }
+    gdsGui_schematic_setControlHeightRatio(art .. "Off.png", _windshieldHeat.HEIGHT_RATIO)
+    gdsGui_schematic_setElementTrueColorSprite(art .. "On.png", art .. "OnHot.png")
+    gdsGui_schematic_setRotorSprite(art .. "On.png", { isTinted = true, glowSprite = art .. "OnGlow.png", pulseDepth = 0.6 })
+end
+
+-- How many panes a control has, or nil if it's no windshield.
+function _windshieldHeat.panes(c)
+    for n, sprites in pairs(_windshieldHeat.SPRITES) do
+        if c.spritePaths and c.spritePaths[1] == sprites[1] then return n end
+    end
+end
+
+function _windshieldHeat.setPanes(c, n)
+    local sprites = _windshieldHeat.SPRITES[tonumber(n)]
+    if sprites and _windshieldHeat.panes(c) then c.spritePaths = { sprites[1], sprites[2] } end
+end
+
+-- The placement grid's and PROPERTIES menu's row.
+function _windshieldHeat.row(c)
+    local choices = {}
+    for i, n in ipairs(_windshieldHeat.PANES) do choices[i] = tostring(n) end
+    return { key = "windshieldPanes", label = "PANES", target = "windshieldPanes", choices = choices,
+        value = tostring(_windshieldHeat.panes(c)) }
+end
+
+-- Its width in whole grid squares, an even number, on a canvas this many pixels wide.
+function _windshieldHeat.gridSize(canvasW)
+    return math.max(2, 2 * math.floor(_windshieldHeat.WIDTH * canvasW / 4 + 0.5))
+end
 
 -- What each system's OFF/ON controls that were plain knobs now wear, for
 -- _convertLegacySchematicSystem: all twice the size they were.
@@ -2460,7 +2500,8 @@ local SCHEMATIC_CATALOG = {
         -- Same electrically-heated, deliberately untagged treatment PITOT
         -- HEAT just above gives -- a heated windshield panel, not a
         -- bleed-air flow node.
-        { label = "WINDSHIELD HEAT", abbrev = "IRWH", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        { label = "WINDSHIELD HEAT", abbrev = "IRWH", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _windshieldHeat.SPRITES[2], gridSize = 20 },
         -- An indicator lamp lit by its linked ice detectors, so an element, same as
         -- FIRE WARNING LIGHT one system over (see _iceLight).
         { label = "ICE WARNING LIGHT", abbrev = "IRWL", kind = "element", shapeType = "rect",
@@ -2745,7 +2786,7 @@ _DEMO_CIRCUITS = {
                                     switches = { "STARTER", "IGNITION" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR", iceLight = "ICE WARNING LIGHT",
-                                    switches = { "PITOT HEAT" } },
+                                    switches = { "PITOT HEAT", "WINDSHIELD HEAT" } },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
@@ -2755,7 +2796,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 42
+_DEMO_AIRCRAFT_REVISION = 43
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3009,6 +3050,11 @@ function _buildDemoCatalogSystem(catalogEntry)
     for i, label in ipairs(circuit.switches or {}) do
         if circuit.iceDetector then
             addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + sink.gridW / 2 + (i - 2) * 8, 18)
+            local c = sys.controls[#sys.controls]
+            if _windshieldHeat.panes(c) then -- where the jet background's cockpit is
+                c.radiusScale = _windshieldHeat.gridSize(canvasW) / (0.045 * math.min(canvasW, canvasH))
+                c.x, c.y = 0.5, 0.5 - (0.5 - 129 / 1080) * canvasW / canvasH
+            end
         else
             addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
         end
@@ -4447,6 +4493,25 @@ function _convertLegacySchematicSystem(sys, report)
             c.spritePaths = { _MODE_SWITCH_SPRITE_PATHS[1], _MODE_SWITCH_SPRITE_PATHS[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
             bump("updated mode switch(es) to toggle artwork")
+        end
+    end
+
+    -- Windshield heats saved while they were a plain knob: two panes, the full width,
+    -- about the same center or as near as clears everything else.
+    for _, c in ipairs(sys.controls) do
+        if sys.systemType == "ICE AND RAIN PROTECTION" and not c.spritePaths and tostring(c.id):find("^WINDSHIELD HEAT_%d+$") then
+            c.spritePaths = { _windshieldHeat.SPRITES[2][1], _windshieldHeat.SPRITES[2][2] }
+            local canvasW, canvasH = _demoCanvasSize()
+            local gridW = _windshieldHeat.gridSize(canvasW)
+            local w, h = 4 / canvasW, 4 / canvasH
+            local box = { x = (c.x or 0.5) - w / 2, y = (c.y or 0.5) - h / 2, w = w, h = h, rotation = c.rotation }
+            local wasHidden = c.hidden
+            c.hidden = true -- not in its own way
+            _growSavedElement(sys, box, 2, 2, gridW, gridW * _windshieldHeat.HEIGHT_RATIO)
+            c.hidden = wasHidden
+            c.x, c.y = box.x + box.w / 2, box.y + box.h / 2
+            c.radiusScale = gridW / (0.045 * math.min(canvasW, canvasH))
+            bump("updated windshield heat(s) to windshield artwork")
         end
     end
 
@@ -7844,7 +7909,7 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
         _openLoadBusPicker(canvasName, item.label)
     elseif #item.presets == 1 then
         gdsGui_schematic_armControlPlacement(canvasName, item.presets[1], item.abbrev or item.label, item.callbackFunc, item.label,
-            item.spritePaths, item.overlaySpritePath, item.gridSize, item.colorDarkenMul, item.componentType, item.terminals)
+            item.spritePaths, item.overlaySpritePath, _catalogGridSize(canvasName, item), item.colorDarkenMul, item.componentType, item.terminals)
     else
         _catalogChosenControlItem = item
         local names = {}
@@ -7854,6 +7919,14 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
         table.insert(names, "RETURN")
         gdsGui_schematic_openMenu(canvasName, item.label .. ": POSITIONS", names, "schematicCatalogPresetChosen", nil)
     end
+end
+
+-- A control's catalog size in grid squares; a windshield's follows the canvas, as the
+-- background it matches does.
+function _catalogGridSize(canvasName, item)
+    local canvas = _findSchematicCanvas()
+    if canvas and _windshieldHeat.panes(item) then return _windshieldHeat.gridSize(canvas.contentW) end
+    return item.gridSize
 end
 
 function schematicCatalogPresetChosen(canvasName, index, optionText)
@@ -7868,7 +7941,7 @@ function schematicCatalogPresetChosen(canvasName, index, optionText)
     if not item then return end
     local preset = item.presets[index]
     gdsGui_schematic_armControlPlacement(canvasName, preset, item.abbrev or item.label, item.callbackFunc, item.label,
-        item.spritePaths, item.overlaySpritePath, item.gridSize, item.colorDarkenMul, item.componentType, item.terminals)
+        item.spritePaths, item.overlaySpritePath, _catalogGridSize(canvasName, item), item.colorDarkenMul, item.componentType, item.terminals)
     _catalogChosenControlItem = nil
 end
 
@@ -12372,9 +12445,10 @@ function _buildPaywallPreview(systemType)
     for _, c in ipairs(sys.controls) do
         if c.spritePaths then
             local r = c.radiusScale and c.radiusScale * 0.045 * math.min(canvasW, canvasH) or 2
+            local rH = r * gdsGui_schematic_controlHeightRatio(c.spritePaths)
             table.insert(items, { id = c.id, spritePath = c.spritePaths[#c.spritePaths], rotation = c.rotation,
-                defaultColor = c.defaultColor, x = c.x - r / canvasW, y = c.y - r / canvasH,
-                w = 2 * r / canvasW, h = 2 * r / canvasH })
+                defaultColor = c.defaultColor, x = c.x - r / canvasW, y = c.y - rH / canvasH,
+                w = 2 * r / canvasW, h = 2 * rH / canvasH })
         end
     end
     local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
@@ -13913,6 +13987,7 @@ function schematicElementPlacementExtraRows(canvasName, componentType, pending)
         for _, r in ipairs(_cabin.limitRows(nil)) do table.insert(rows, r) end
     end
     if pending and pending.spritePath == _relief.BODY then table.insert(rows, _relief.psiRow(nil)) end
+    if pending and _windshieldHeat.panes(pending) then table.insert(rows, _windshieldHeat.row(pending)) end
     return rows
 end
 
@@ -14013,6 +14088,7 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
         for _, r in ipairs(_cabin.limitRows(entity)) do table.insert(rows, r) end
     end
     if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
+    if _windshieldHeat.panes(entity) then table.insert(rows, _windshieldHeat.row(entity)) end
     if _fireLight.linkKind(entity) then
         for _, r in ipairs(_fireLight.linkRows(canvas, entity)) do table.insert(rows, r) end
     end
@@ -14050,6 +14126,10 @@ end
 function schematicElementPropertiesRowSaved(canvasName, elementId, row)
     local canvas = _findSchematicCanvas()
     local entity = canvas and _findSourceEntity(canvas, elementId)
+    if row.target == "windshieldPanes" then
+        if entity then _windshieldHeat.setPanes(entity, row.value) end
+        return
+    end
     if row.target == "fireLink" then
         if entity and _fireLight.linkKind(entity) then _fireLight.setLink(canvas, entity, row.key, row.value == "LINKED") end
         return
@@ -16424,6 +16504,42 @@ function schematicIceWarningLightTest()
     for _, path in pairs({ _iceLight.BODY, _iceLight.ON_BODY, _iceLight.ON_AMBER }) do
         if not love.filesystem.getInfo(path) then return -7 end
     end
+    return 1
+end
+
+-- A windshield heat saved as a plain knob becomes the full-width windshield once, clear
+-- of what's beside it, and its PANES row redraws it with 2, 4 or 6.
+function schematicWindshieldHeatTest()
+    local canvasW, canvasH = _demoCanvasSize()
+    local radius = 0.045 * math.min(canvasW, canvasH)
+    local c = { id = "WINDSHIELD HEAT_1", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 2 / radius }
+    local other = { id = "ICE DETECTOR_1", shapeType = "rect", spritePath = _iceDetector.BODY,
+        x = 0.5 - 4 / canvasW, y = 0.5 + 4 / canvasH, w = 8 / canvasW, h = 8 / canvasH }
+    local sys = { systemType = "ICE AND RAIN PROTECTION", wires = {}, elements = { other }, controls = { c } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if _windshieldHeat.panes(c) ~= 2 or c.hidden or c.detentIndex ~= 1 then return -1 end
+    local halfW = c.radiusScale * radius
+    local halfH = halfW * gdsGui_schematic_controlHeightRatio(c.spritePaths)
+    if math.abs(2 * halfW / canvasW - _windshieldHeat.WIDTH) > 0.01 or math.abs(halfH / halfW - 6 / 16) > 1e-9 then return -2 end
+    if c.y * canvasH + halfH > other.y * canvasH + 0.01 and math.abs(c.x - 0.5) * canvasW < halfW + 4 - 0.01
+       and c.y * canvasH - halfH < (other.y + other.h) * canvasH - 0.01 then return -3 end
+    for _, n in ipairs({ 4, 6, 2 }) do
+        _windshieldHeat.setPanes(c, tostring(n))
+        if _windshieldHeat.panes(c) ~= n or _windshieldHeat.row(c).value ~= tostring(n) then return -4 end
+        if gdsGui_schematic_controlHeightRatio(c.spritePaths) ~= 6 / 16 then return -5 end
+        for _, suffix in ipairs({ "Off", "On", "OnHot", "OnGlow" }) do
+            if not love.filesystem.getInfo("Sprites/control_windshieldHeat" .. n .. suffix .. ".png") then return -6 end
+        end
+    end
+    _windshieldHeat.setPanes(c, "3")
+    _windshieldHeat.setPanes(c, "8")
+    if _windshieldHeat.panes(c) ~= 2 then return -7 end
+    local canvas = { controlRadius = 10, zoom = 2 }
+    c.radiusScale, c.rotation = 1, 90
+    local x, y = gdsGui_schematic_controlHalfSize(canvas, c)
+    if x ~= 7.5 or y ~= 20 then return -8 end
+    x, y = gdsGui_schematic_controlHalfSize(canvas, { spritePaths = _pitotHeat.SPRITES }) -- the rest stay square
+    if x ~= 20 or y ~= 20 then return -9 end
     return 1
 end
 
@@ -19084,6 +19200,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicPitotHeat_convertsToTube",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"ICE AND RAIN PROTECTION", "PITOT HEAT"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicWindshieldHeat_panesAndFullWidth",
+        ["funcName"]={"schematicWindshieldHeatTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicAntiIceOutlet_convertsAndFillsOnFlow",

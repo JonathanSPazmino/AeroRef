@@ -433,6 +433,26 @@ local function _controlGridRadiusScale(canvas, gridSize)
     return (gridSize or 2) * _GRID_SPACING_PX / 2 / canvas.controlRadius
 end
 
+-- Makes every control whose first sprite is this one heightRatio times as tall as
+-- it's wide, instead of square. By sprite, so it's never saved with a control.
+_controlHeightRatios = {}
+function gdsGui_schematic_setControlHeightRatio(spritePath, heightRatio)
+    _controlHeightRatios[spritePath] = heightRatio
+end
+
+function gdsGui_schematic_controlHeightRatio(spritePaths)
+    return _controlHeightRatios[spritePaths and spritePaths[1] or ""] or 1
+end
+
+-- Half a control's width and height in pixels: as it sits on screen, turned however
+-- it is, then before its rotation.
+function gdsGui_schematic_controlHalfSize(canvas, c)
+    local halfW = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
+    local halfH = halfW * gdsGui_schematic_controlHeightRatio(c.spritePaths)
+    if (c.rotation or 0) % 180 == 90 then return halfH, halfW, halfW, halfH end
+    return halfW, halfH, halfW, halfH
+end
+
 -- Computes wFrac/hFrac for a pending "element" placement the same way
 -- _commitNamedPlacement builds the real element below, so grid-snapping
 -- (which runs before the element exists, at the initial-tap call site)
@@ -1650,8 +1670,8 @@ local function _footprintOverlapsAnother(canvas, cx, cy, halfX, halfY, excludeId
     for _, c in ipairs(canvas.controls) do
         if c.id ~= excludeId and not c.hidden then
             local ccx, ccy = _toPixel(canvas, c.x, c.y)
-            local crad = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
-            if math.abs(cx - ccx) < halfX + crad + bufferPx and math.abs(cy - ccy) < halfY + crad + bufferPx then
+            local chalfX, chalfY = gdsGui_schematic_controlHalfSize(canvas, c)
+            if math.abs(cx - ccx) < halfX + chalfX + bufferPx and math.abs(cy - ccy) < halfY + chalfY + bufferPx then
                 return true, c
             end
         end
@@ -1851,17 +1871,19 @@ end
 
 -- A control with terminals hit-tests its whole square icon box, not just
 -- the inscribed circle — its terminals sit out in the box's corners (a
--- DPST's lugs), exactly where a wire is meant to be started/dropped.
+-- DPST's lugs), exactly where a wire is meant to be started/dropped. So does one
+-- that isn't square.
 local function _hitControl(canvas, px, py)
     for i = #canvas.controls, 1, -1 do
         local c = canvas.controls[i]
-        local rad = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
+        local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, c)
+        local rad = halfX
         local cx, cy = _toPixel(canvas, c.x, c.y)
         local dx, dy = px - cx, py - cy
         if c.hidden then
             -- not on the canvas at all (see addControl's hidden note)
-        elseif c.terminals then
-            if math.abs(dx) <= rad and math.abs(dy) <= rad then return c end
+        elseif c.terminals or halfX ~= halfY then
+            if math.abs(dx) <= halfX and math.abs(dy) <= halfY then return c end
         elseif (dx * dx + dy * dy) <= (rad * rad) then
             return c
         end
@@ -1885,8 +1907,8 @@ function _terminals.point(canvas, anchor, index)
         boxW, boxH = ew, eh
     else
         cx, cy = _toPixel(canvas, anchor.x, anchor.y)
-        boxW = canvas.controlRadius * canvas.zoom * (anchor.radiusScale or 1) * 2
-        boxH = boxW
+        local _, _, halfW, halfH = gdsGui_schematic_controlHalfSize(canvas, anchor)
+        boxW, boxH = halfW * 2, halfH * 2
     end
     local rot = math.rad(anchor.rotation or 0)
     local cosR, sinR = math.cos(rot), math.sin(rot)
@@ -2259,10 +2281,14 @@ local function _hitAnchorNear(canvas, px, py)
         end
     end
     for _, c in ipairs(canvas.controls) do
-        local rad = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
+        local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, c)
         local cx, cy = _toPixel(canvas, c.x, c.y)
         local dx, dy = px - cx, py - cy
-        local dist = math.max(0, math.sqrt(dx * dx + dy * dy) - rad)
+        local dist = math.max(0, math.sqrt(dx * dx + dy * dy) - halfX)
+        if halfX ~= halfY then
+            dx, dy = math.max(0, math.abs(dx) - halfX), math.max(0, math.abs(dy) - halfY)
+            dist = math.sqrt(dx * dx + dy * dy)
+        end
         if dist < bestDist and not c.hidden then
             best, bestDist = c, dist
         end
@@ -7885,8 +7911,8 @@ do
             local base = anchor.spritePaths and anchor.spritePaths[(anchor.detentIndex or 0) + 1]
             if not base then return nil end
             paths = { base, anchor.overlaySpritePath }
-            local rad = canvas.controlRadius * canvas.zoom * (anchor.radiusScale or 1)
-            boxW, boxH = rad * 2, rad * 2
+            local _, _, halfW, halfH = gdsGui_schematic_controlHalfSize(canvas, anchor)
+            boxW, boxH = halfW * 2, halfH * 2
         end
         local minX, maxX, minY, maxY
         local rot = math.rad(anchor.rotation or 0)
@@ -7925,7 +7951,8 @@ local function _anchorHalfExtent(canvas, anchor, axis)
         if anchor.shapePoints then _, _, ew, eh = _elementFootprintRect(canvas, anchor) end
         return (axis == "x") and (ew / 2) or (eh / 2)
     end
-    return canvas.controlRadius * canvas.zoom * (anchor.radiusScale or 1)
+    local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, anchor)
+    return axis == "x" and halfX or halfY
 end
 
 local function _anchorEdgePoint(canvas, anchor, cx, cy, axis, sign)
@@ -11095,8 +11122,9 @@ end
 function _selection.anchorRect(canvas, anchor)
     if _findElement(canvas, anchor.id) then return _elementFootprintRect(canvas, anchor) end
     local cx, cy = _toPixel(canvas, anchor.x, anchor.y)
-    local half = canvas.controlRadius * canvas.zoom * (anchor.radiusScale or 1) + 4
-    return cx - half, cy - half, half * 2, half * 2
+    local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, anchor)
+    halfX, halfY = halfX + 4, halfY + 4
+    return cx - halfX, cy - halfY, halfX * 2, halfY * 2
 end
 
 -- A selected connector's halo (and, once unlocked, its marching dashes), drawn
@@ -11289,6 +11317,8 @@ end
 local function _drawControl(canvas, c, signature)
     local cx, cy = _toPixel(canvas, c.x, c.y)
     local rad = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
+    -- Half its footprint as it sits, then half its art's box before rotation.
+    local halfX, halfY, artW, artH = gdsGui_schematic_controlHalfSize(canvas, c)
     -- Half-extent of the square SELECTION outline/label layout only — a
     -- few px of cosmetic breathing room around the icon. The icon itself
     -- (sprite, vector fallback, striped-sequence bounds, overlay sprite)
@@ -11297,13 +11327,13 @@ local function _drawControl(canvas, c, signature)
     -- footprint never exceeds the box that actually keeps it from
     -- overlapping its neighbors (see gdsGui's own "selection box IS the
     -- collision box" rule) — the +4 ring just frames it, never grows it.
-    local drawHalf = rad + 4
+    local drawHalfX, drawHalfY = halfX + 4, halfY + 4
     -- Same obstacle-highlight flag _drawElement checks — see its own
     -- comment and gdsGui_schematic_moved's "element"/"control" dragKind
     -- branches.
     if canvas.collidingObstacleId == c.id then
         love.graphics.setColor(1, 0, 0, 1)
-        love.graphics.rectangle("line", cx - drawHalf, cy - drawHalf, drawHalf * 2, drawHalf * 2)
+        love.graphics.rectangle("line", cx - drawHalfX, cy - drawHalfY, drawHalfX * 2, drawHalfY * 2)
     end
     if canvas.selectedControlId == c.id then
         -- The same selection frame as an element's (see _selection), around
@@ -11311,12 +11341,12 @@ local function _drawControl(canvas, c, signature)
         local key = "c:" .. c.id
         local lift = _selection.lift(canvas)
         local function drawSelected(alpha)
-            _selection.drawFrame(cx - drawHalf, cy - drawHalf, drawHalf * 2, drawHalf * 2, alpha, lift)
+            _selection.drawFrame(cx - drawHalfX, cy - drawHalfY, drawHalfX * 2, drawHalfY * 2, alpha, lift)
         end
         drawSelected(_selection.mark(canvas, key))
         _selection.remember(canvas, key, drawSelected)
         local holdFraction = _selection.holdFraction(canvas, "control")
-        if holdFraction then _selection.drawHoldTrace(cx - drawHalf, cy - drawHalf, drawHalf * 2, drawHalf * 2, holdFraction) end
+        if holdFraction then _selection.drawHoldTrace(cx - drawHalfX, cy - drawHalfY, drawHalfX * 2, drawHalfY * 2, holdFraction) end
         -- The move/rotate overlay below draws in this color, translucent so it
         -- doesn't compete with the item itself.
         _selection.setAccent(0.5)
@@ -11324,9 +11354,9 @@ local function _drawControl(canvas, c, signature)
             -- Mutually exclusive, not both at once — see the matching
             -- comment in _drawElement.
             if canvas.rotateModeActive then
-                _drawRotateModeOverlay(cx, cy, drawHalf, canvas.zoom)
+                _drawRotateModeOverlay(cx, cy, math.max(drawHalfX, drawHalfY), canvas.zoom)
             else
-                _drawMoveModeOverlay(cx, cy, drawHalf, drawHalf, canvas.zoom)
+                _drawMoveModeOverlay(cx, cy, drawHalfX, drawHalfY, canvas.zoom)
             end
         end
     end
@@ -11343,8 +11373,8 @@ local function _drawControl(canvas, c, signature)
             rr, gg, bb = gray, gray, gray
         end
         if spritePath then
-            _drawElementSprite(spritePath, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, c.rotation)
-            _pipes.drawRotor(c, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, true, false, spritePath)
+            _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
+            _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath)
         else
             love.graphics.setColor(rr, gg, bb, aa)
             love.graphics.circle("line", cx, cy, rad)
@@ -11361,7 +11391,7 @@ local function _drawControl(canvas, c, signature)
     end
 
     -- Under the body: the fluid passing through it, if this sprite has any.
-    _pipes.drawFluidUnder(canvas, "control", c, spritePath, cx - rad, cy - rad, rad * 2, rad * 2, signature)
+    _pipes.drawFluidUnder(canvas, "control", c, spritePath, cx - artW, cy - artH, artW * 2, artH * 2, signature)
 
     -- Same "stripe it instead of filling solid" treatment as _drawElement
     -- — see its own comment and gdsGui_schematic_resolveColorSequence.
@@ -11369,8 +11399,8 @@ local function _drawControl(canvas, c, signature)
     local sequence = gdsGui_schematic_resolveColorSequence(canvas.name, "control", c.id, signature)
     if sequence then
         r, g, b, a = sequence[1][1], sequence[1][2], sequence[1][3], sequence[1][4]
-        _glow.haloStriped(canvas, cx - rad, cy - rad, rad * 2, rad * 2, sequence, drawBodyWithColor)
-        _drawColorSequenceStriped(cx - rad, cy - rad, rad * 2, rad * 2, sequence, drawBodyWithColor)
+        _glow.haloStriped(canvas, cx - halfX, cy - halfY, halfX * 2, halfY * 2, sequence, drawBodyWithColor)
+        _drawColorSequenceStriped(cx - halfX, cy - halfY, halfX * 2, halfY * 2, sequence, drawBodyWithColor)
     else
         r, g, b, a = gdsGui_schematic_resolveDisplayColor(canvas.name, "control", c.id, signature)
         r, g, b, a = _colorBlend.resolve(c, r, g, b, a)
@@ -11378,7 +11408,7 @@ local function _drawControl(canvas, c, signature)
         drawBodyWithColor(r, g, b, a)
     end
     local colorPath = spritePath and _pipes.trueColorSprites[spritePath]
-    if colorPath then _drawElementSprite(colorPath, cx - rad, cy - rad, rad * 2, rad * 2, 1, 1, 1, a, c.rotation) end
+    if colorPath then _drawElementSprite(colorPath, cx - artW, cy - artH, artW * 2, artH * 2, 1, 1, 1, a, c.rotation) end
     -- overlaySpritePath below reuses this same (darkened) representative
     -- color regardless of path, same as before this split.
     r, g, b = r * darkenMul, g * darkenMul, b * darkenMul
@@ -11393,7 +11423,7 @@ local function _drawControl(canvas, c, signature)
         -- the base icon so the two layers read as one colored object.
         local isOn = c.detentIndex == c.numDetents - 1
         local spinDeg = (canvas.mode == "control" and isOn) and math.deg(canvas._overlayAnimAngle or 0) or 0
-        _drawElementSprite(c.overlaySpritePath, cx - rad, cy - rad, rad * 2, rad * 2, r, g, b, a,
+        _drawElementSprite(c.overlaySpritePath, cx - artW, cy - artH, artW * 2, artH * 2, r, g, b, a,
             spinDeg + (c.rotation or 0))
     end
     -- A port with a flow direction (a pump's inlet/outlet) gets a labelled
@@ -11438,7 +11468,7 @@ local function _drawControl(canvas, c, signature)
     -- same reason this can't rely on whatever font outputTxtBox's draw pass
     -- last left active.
     love.graphics.setFont(globApp.appFont or love.graphics.getFont())
-    love.graphics.printf(text, cx - drawHalf * 2, cy + drawHalf + 2, drawHalf * 4, "center")
+    love.graphics.printf(text, cx - drawHalfX * 2, cy + drawHalfY + 2, drawHalfX * 4, "center")
 end
 
 -- Draws one target reticle at an anchor's (element or control) center,
@@ -11520,7 +11550,7 @@ function gdsGui_schematic_draw(pageName)
             radius = math.sqrt((few / 2) ^ 2 + (feh / 2) ^ 2) + 6
         else
             cx, cy = _toPixel(canvas, anchor.x, anchor.y)
-            radius = canvas.controlRadius * canvas.zoom * (anchor.radiusScale or 1) + 8
+            radius = math.max(gdsGui_schematic_controlHalfSize(canvas, anchor)) + 8
         end
 
         love.graphics.setColor(1, 0.84, 0, 1) -- gold
@@ -11699,10 +11729,10 @@ function gdsGui_schematic_draw(pageName)
             end
             for _, c in ipairs(canvas.controls) do
                 local ccx, ccy = _toPixel(canvas, c.x, c.y)
-                local crad = canvas.controlRadius * canvas.zoom * (c.radiusScale or 1)
-                if not c.hidden and rectVisible(ccx - crad, ccy - crad, crad * 2, crad * 2) then
+                local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, c)
+                if not c.hidden and rectVisible(ccx - halfX, ccy - halfY, halfX * 2, halfY * 2) then
                     local lift = canvas.selectedControlId == c.id and _selection.lift(canvas) or 0
-                    if lift > 0 then _selection.beginLift(ccx, ccy, crad * 2, crad * 2, lift) end
+                    if lift > 0 then _selection.beginLift(ccx, ccy, halfX * 2, halfY * 2, lift) end
                     _drawControl(canvas, c, signature)
                     if lift > 0 then love.graphics.pop() end
                 end
@@ -12091,7 +12121,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
             else
                 candCx, candCy = _toPixel(canvas, fracX, fracY)
                 candHalfX = canvas.controlRadius * canvas.zoom * _controlGridRadiusScale(canvas, canvas.pendingPlacement.gridSize)
-                candHalfY = candHalfX
+                candHalfY = candHalfX * gdsGui_schematic_controlHeightRatio(canvas.pendingPlacement.spritePaths)
             end
             if _footprintOverlapsAnother(canvas, candCx, candCy, candHalfX, candHalfY, nil) then
                 gdsGui_haptics_feedback("error")
@@ -12865,8 +12895,8 @@ function gdsGui_schematic_moved(touchId, x, y)
                 -- Same "just stop at the obstacle" treatment as the
                 -- element drag above — see _footprintOverlapsAnother.
                 local px, py = _toPixel(canvas, candX, candY)
-                local rad = canvas.controlRadius * canvas.zoom * (ctrl.radiusScale or 1)
-                local blocked, obstacle = _footprintOverlapsAnother(canvas, px, py, rad, rad, ctrl.id)
+                local halfX, halfY = gdsGui_schematic_controlHalfSize(canvas, ctrl)
+                local blocked, obstacle = _footprintOverlapsAnother(canvas, px, py, halfX, halfY, ctrl.id)
                 -- Same obstacle-highlight flag as the element drag above.
                 canvas.collidingObstacleId = obstacle and obstacle.id or nil
                 if not blocked then

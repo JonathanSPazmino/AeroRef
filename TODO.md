@@ -207,8 +207,8 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 30 of 38, 8 left). OXYGEN, FIRE PROTECTION,
-PRESSURIZATION, FUEL, POWERPLANT and AIR CONDITIONING are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+(38 elements, 44 catalog items; checked ones are done: 31 of 38, 7 left). OXYGEN, FIRE PROTECTION,
+PRESSURIZATION, FUEL, POWERPLANT, AIR CONDITIONING and ICE AND RAIN PROTECTION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
@@ -269,7 +269,10 @@ and both presented, user picked the lettering, 4 x 4, amber on the fire light's 
 its linked ice detectors (`_iceLight`), in the demo (`_DEMO_AIRCRAFT_REVISION` 41). PITOT HEAT (ICE AND RAIN PROTECTION)
 is done: plain tube, tube with heating coil and tube with rising heat presented, user asked for the tube red
 when ON and picked the coil, 4 x 4 (`_pitotHeat`), in the demo (`_DEMO_AIRCRAFT_REVISION` 42). `_knobArt`
-converts saved plain knobs, for WINDSHIELD HEAT to join:
+converts saved plain knobs. WINDSHIELD HEAT (ICE AND RAIN PROTECTION) is done: cockpit windshield, single pane and
+defrost symbol presented, user asked for one windshield as wide as the jet background's, with an even number of
+panes up to 6; wall to wall on the nose (about 20 x 7.5), PANES 2, 4 or 6 at placement and in PROPERTIES (`_windshieldHeat`), the first control that
+isn't square (`gdsGui_schematic_setControlHeightRatio`), on the demo's nose (`_DEMO_AIRCRAFT_REVISION` 43):
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -307,7 +310,7 @@ converts saved plain knobs, for WINDSHIELD HEAT to join:
 - [x] THERMAL DISCHARGE INDICATOR (FIRE PROTECTION)
 - [ ] TRIM ACTUATOR (FLIGHT CONTROLS)
 - [x] WATER SEPARATOR (AIR CONDITIONING)
-- [ ] WINDSHIELD HEAT (ICE AND RAIN PROTECTION)
+- [x] WINDSHIELD HEAT (ICE AND RAIN PROTECTION)
 
 ## 3. In-App Purchase / App Store technical setup
 - [x] Feasibility investigated — see Appendix below. **Verdict: feasible.**
