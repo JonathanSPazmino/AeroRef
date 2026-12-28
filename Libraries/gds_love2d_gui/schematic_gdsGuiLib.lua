@@ -3088,22 +3088,31 @@ end
 
 -- Makes a body sprite a machine seen from the side of its shaft, its bladed
 -- stages turning about that shaft while it runs: in control mode, with the
--- app's entity.fluidHidden false. It draws gray whatever its medium's color. spec:
+-- app's entity.fluidHidden false. It draws gray whatever its medium's color. A
+-- control's position sprite can be one too, running while the control is on. spec:
 --   stages     { { x =, w =, r =, blades =, sprite =, rps = }, ... }: center, width
 --              and tip radius as fractions of the box, blade count, one blade's
 --              art (its box is the stage's width by one blade spacing), rev/s
+--              (negative turns it the other way)
 --   glowSprite (optional) drawn over the body in its own colors while running
+--   isTinted   (optional) draws in its own resolved color instead of gray
 --   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
 --              behind the body while running
 _pipes.rotors = {}
 _pipes.rotorTime = setmetatable({}, { __mode = "k" }) -- element -> seconds run; never saved
 function gdsGui_schematic_setRotorSprite(bodySpritePath, spec)
     _pipes.rotors[bodySpritePath] = spec
-    _pipes.neutralControlSprites[bodySpritePath] = true
+    if not spec.isTinted then _pipes.neutralControlSprites[bodySpritePath] = true end
 end
 
 function _pipes.isRotorRunning(canvas, e)
     return canvas.mode == "control" and _pipes.rotors[e.spritePath or ""] ~= nil and e.fluidHidden == false
+end
+
+-- The same for a control: on, like overlaySpritePath's spin, is its last position.
+function _pipes.isControlRotorRunning(canvas, c)
+    local path = c.spritePaths and c.spritePaths[c.detentIndex + 1]
+    return canvas.mode == "control" and _pipes.rotors[path or ""] ~= nil and c.detentIndex == c.numDetents - 1
 end
 
 -- Gives an element's body sprite a kind of line of its own (e.g. a detector's
@@ -7119,9 +7128,9 @@ end
 -- The moving and lit parts of a setRotorSprite body: its halo (isUnder, before the
 -- body), else its glow and blades. A stage is a drum seen side on, so a blade
 -- at angle t sits at r * sin(t) and shows cos(t) of its depth; those facing away
--- are hidden. Does nothing for any other element.
-function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder)
-    local spec = _pipes.rotors[e.spritePath or ""]
+-- are hidden. path: the body sprite, e.spritePath if nil. Does nothing for any other.
+function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, path)
+    local spec = _pipes.rotors[path or e.spritePath or ""]
     if not spec or (isUnder and not (isRunning and spec.halo)) then return end
     local seconds = _pipes.rotorTime[e] or 0
     local pulse = 0.86 + 0.14 * math.sin(seconds * 5)
@@ -11308,6 +11317,7 @@ local function _drawControl(canvas, c, signature)
         end
         if spritePath then
             _drawElementSprite(spritePath, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, c.rotation)
+            _pipes.drawRotor(c, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, false, false, spritePath)
         else
             love.graphics.setColor(rr, gg, bb, aa)
             love.graphics.circle("line", cx, cy, rad)
@@ -13287,6 +13297,9 @@ function gdsGui_schematic_update(dt)
             canvas._overlayAnimAngle = (canvas._overlayAnimAngle or 0) + dt * _OVERLAY_SPIN_RADPS
             for _, e in ipairs(canvas.elements) do
                 if _pipes.isRotorRunning(canvas, e) then _pipes.rotorTime[e] = (_pipes.rotorTime[e] or 0) + dt end
+            end
+            for _, c in ipairs(canvas.controls) do
+                if _pipes.isControlRotorRunning(canvas, c) then _pipes.rotorTime[c] = (_pipes.rotorTime[c] or 0) + dt end
             end
         end
         if canvas.page ~= activePageName then goto continue end

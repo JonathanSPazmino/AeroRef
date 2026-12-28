@@ -1228,6 +1228,22 @@ function _growSavedElement(sys, e, gridW, gridH, toW, toH)
     e.y = bestY or math.max(0, math.min(1 - e.h, homeY))
 end
 
+-- STARTER: a starter motor seen from the side. ON slides its pinion out into the
+-- engine's ring gear, and in control mode both turn, meshed.
+_starter = {
+    SPRITES = { "Sprites/control_starterOff.png", "Sprites/control_starterOn.png" },
+    TOOTH = "Sprites/control_starterTooth.png",
+    PINION_RPS = 0.4, PINION_TEETH = 14, RING_TEETH = 44,
+}
+for i, pinionX in ipairs({ 650, 755 }) do -- its center in each position's 1080 x 1080 art
+    gdsGui_schematic_setRotorSprite(_starter.SPRITES[i], { isTinted = true, stages = {
+        { x = pinionX / 1080, w = 130 / 1080, r = 155 / 1080, blades = _starter.PINION_TEETH,
+          sprite = _starter.TOOTH, rps = _starter.PINION_RPS },
+        { x = 895 / 1080, w = 150 / 1080, r = 480 / 1080, blades = _starter.RING_TEETH,
+          sprite = _starter.TOOTH, rps = -_starter.PINION_RPS * _starter.PINION_TEETH / _starter.RING_TEETH },
+    } })
+end
+
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
 -- out high on the right (or the other way), its ports on grid lines at its 6 x 4
 -- size. Oil fills the tube while it reaches it.
@@ -2160,10 +2176,9 @@ local SCHEMATIC_CATALOG = {
         -- Deliberately untagged, same reasoning this system's own header
         -- comment gives -- the engine-start sequence itself, not a flow
         -- node: nothing current/fluid passes THROUGH a starter motor's own
-        -- ON/OFF the way it does through a pump or valve. No spritePaths/
-        -- terminals of its own, so it falls back to this library's plain
-        -- default control look, same as PRESSURIZATION's own MODE SWITCH.
-        { label = "STARTER", abbrev = "PPST", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- ON/OFF the way it does through a pump or valve, so no terminals.
+        { label = "STARTER", abbrev = "PPST", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _starter.SPRITES, gridSize = 4 },
         -- Deliberately untagged, same reasoning STARTER just above gives --
         -- the ignition system's own ON/OFF, not a flow node.
         { label = "IGNITION", abbrev = "PPIG", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
@@ -2526,7 +2541,8 @@ _DEMO_CIRCUITS = {
     ["FIRE PROTECTION"]         = { source = "FIRE BOTTLE", gauge = "PRESSURE GAUGE", gate = "DISCHARGE VALVE", sink = "DISCHARGE NOZZLE", supply = 600,
                                     tee = "MANIFOLD", disc = "THERMAL DISCHARGE INDICATOR", inline = { "CHECK VALVE" },
                                     detector = "FIRE DETECTOR", zone = "ENG 1", panel = { "FIRE WARNING LIGHT", "TEST SWITCH" } },
-    ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE" },
+    ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE",
+                                    switches = { "STARTER" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
@@ -2537,7 +2553,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 31
+_DEMO_AIRCRAFT_REVISION = 32
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2785,6 +2801,10 @@ function _buildDemoCatalogSystem(catalogEntry)
             spritePaths = copyList(item.spritePaths), componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
             radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
         })
+    end
+    -- Below the pipes, under the last thing before the sink.
+    for i, label in ipairs(circuit.switches or {}) do
+        addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
     end
     -- Below the ducts, the controller and mode switch: logic, not flow, so unwired.
     if cabin then
@@ -4167,6 +4187,15 @@ function _convertLegacySchematicSystem(sys, report)
             c.spritePaths = { _MODE_SWITCH_SPRITE_PATHS[1], _MODE_SWITCH_SPRITE_PATHS[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
             bump("updated mode switch(es) to toggle artwork")
+        end
+    end
+
+    -- Starters saved while they were a plain knob, likewise.
+    for _, c in ipairs(sys.controls) do
+        if sys.systemType == "POWERPLANT" and not c.spritePaths and tostring(c.id):find("^STARTER_%d+$") then
+            c.spritePaths = { _starter.SPRITES[1], _starter.SPRITES[2] }
+            c.radiusScale = (c.radiusScale or 1) * 2
+            bump("updated starter(s) to starter motor artwork")
         end
     end
 
@@ -15939,7 +15968,7 @@ function demoAircraftCircuitsTest()
         local isCabin = sys.systemType == "PRESSURIZATION"
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
             or _DEMO_CIRCUITS[sys.systemType].inline and 4 or 2 -- POWERPLANT: its oil filter and cooler
-        if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin) and 2 or 1)
+        if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
            or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
@@ -16607,6 +16636,24 @@ function schematicEngineTest()
     if #_engine.STAGES ~= 5 or _engine.STAGES[4].rps <= _engine.STAGES[1].rps then return -7 end
     for _, path in ipairs({ _engine.BODY, _engine.GLOW, _engine.COMPRESSOR_BLADE, _engine.TURBINE_BLADE }) do
         if not love.filesystem.getInfo(path) then return -8 end
+    end
+    return 1
+end
+
+-- A starter saved as a plain knob becomes the motor once, twice the size, and its
+-- pinion and ring gear stay meshed.
+function schematicStarterTest()
+    local item = _demoCatalogItem("POWERPLANT", "STARTER")
+    if not item or item.spritePaths ~= _starter.SPRITES or item.gridSize ~= 4 then return -1 end
+    local starter = { id = "STARTER_1", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
+    local sys = { systemType = "POWERPLANT", wires = {}, elements = {}, controls = { starter } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if not starter.spritePaths or starter.spritePaths[2] ~= _starter.SPRITES[2]
+       or math.abs(starter.radiusScale - 0.4) > 1e-9 or starter.detentIndex ~= 1 then return -2 end
+    local demo = _buildDemoCatalogSystem({ system = "POWERPLANT" }).controls[2]
+    if not demo or demo.id ~= "STARTER_1" or demo.spritePaths[1] ~= _starter.SPRITES[1] then return -3 end
+    for _, path in ipairs({ _starter.SPRITES[1], _starter.SPRITES[2], _starter.TOOTH }) do
+        if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
 end
@@ -18541,6 +18588,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicAirOutlet_ventArtAndFlow",
         ["funcName"]={"schematicAirOutletTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicStarter_convertsToMotor",
+        ["funcName"]={"schematicStarterTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
