@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 24 of 38, 14 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 25 of 38, 13 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL and POWERPLANT are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -253,7 +253,10 @@ air cycle machine, 6 x 4, its two wheels spinning while air flows (`_pack`), in 
 diagram symbol presented, user picked shell and tube, 6 x 4, cooling air drifting round its tubes
 (`_heatExchanger`), ahead of the pack in the demo (`_DEMO_AIRCRAFT_REVISION` 35). WATER SEPARATOR (AIR CONDITIONING) is
 done: cyclone, vane box and diagram symbol presented, user picked the symbol, 4 x 4, its drop blue
-while air flows (`_waterSeparator`), after the pack in the demo (`_DEMO_AIRCRAFT_REVISION` 36):
+while air flows (`_waterSeparator`), after the pack in the demo (`_DEMO_AIRCRAFT_REVISION` 36). RECIRCULATION FAN (AIR
+CONDITIONING) is done: duct fan, blower and fan with circling arrows presented, user picked the arrows,
+4 x 4, inlet and outlet like a pump (`_recircFan`), feeding the demo's air outlet past a check valve
+(`_DEMO_AIRCRAFT_REVISION` 37):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -281,7 +284,7 @@ while air flows (`_waterSeparator`), after the pack in the demo (`_DEMO_AIRCRAFT
 - [ ] PITOT HEAT (ICE AND RAIN PROTECTION)
 - [x] PRESSURE GAUGE (OXYGEN, FIRE PROTECTION)
 - [x] PRESSURE REGULATOR (OXYGEN)
-- [ ] RECIRCULATION FAN (AIR CONDITIONING)
+- [x] RECIRCULATION FAN (AIR CONDITIONING)
 - [x] RELIEF VALVE (OXYGEN, FUEL)
 - [x] SAFETY VALVE (PRESSURIZATION)
 - [ ] STALL WARNING (FLIGHT CONTROLS)

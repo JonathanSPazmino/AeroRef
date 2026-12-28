@@ -1324,6 +1324,23 @@ gdsGui_schematic_setRotorSprite(_waterSeparator.BODY,
     { hasPipeWalls = true, frames = { _waterSeparator.DROP }, frameRate = 1 })
 _airOutlet.flowBodies[_waterSeparator.BODY] = true
 
+-- RECIRCULATION FAN: a fan inside two circling arrows, with a pump's inlet and outlet.
+-- ON fills it with air and, in control mode, turns the fan; the arrows stay still. Its
+-- two bodies are the same art, since the air and the turning go by the sprite's path.
+_recircFan = {
+    SPRITES = { "Sprites/control_recircFanOff.png", "Sprites/control_recircFanOn.png" },
+    FLOW = "Sprites/control_recircFanFlow.png",
+    BLADES = "Sprites/control_recircFanBlades.png",
+    ARROWS = "Sprites/control_recircFanArrows.png",
+}
+gdsGui_schematic_setControlFluidSprite(_recircFan.SPRITES[2], _recircFan.FLOW, _recircFan.SPRITES[1])
+for _, body in ipairs(_recircFan.SPRITES) do
+    gdsGui_schematic_setRotorSprite(body, { hasPipeWalls = true, wheels = {
+        { x = 0.5, y = 0.5, r = 0.5, sprite = _recircFan.ARROWS, rps = 0 },
+        { x = 0.5, y = 0.5, r = 0.2, sprite = _recircFan.BLADES, rps = 0.6 },
+    } })
+end
+
 -- In-line elements that were plain boxes before their artwork, for _convertLegacySchematicSystem.
 _inlineArt = {
     ["POWERPLANT"] = { ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter },
@@ -2470,7 +2487,7 @@ local SCHEMATIC_CATALOG = {
         -- exactly: pulls cabin air back into the mix on top of whatever
         -- PACK/HEAT EXCHANGER/WATER SEPARATOR are already supplying.
         { label = "RECIRCULATION FAN", abbrev = "ACRF", kind = "control", presets = { {"OFF", "ON"} },
-          gridSize = 2, componentType = "source" },
+          spritePaths = _recircFan.SPRITES, gridSize = 4, componentType = "source", terminals = _FLUID_PUMP_TERMINALS },
         -- Deliberately untagged, same reasoning this system's own header
         -- comment gives -- a zone-temperature logic box, not a flow node.
         -- defaultProperties = {"ZONE TEMP"} is the same free-text row
@@ -2616,13 +2633,14 @@ _DEMO_CIRCUITS = {
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
-    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR" },
+    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
+                                    fan = "RECIRCULATION FAN",
                                     sink = "AIR OUTLET", supply = 45 },
 }
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 36
+_DEMO_AIRCRAFT_REVISION = 37
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2874,6 +2892,18 @@ function _buildDemoCatalogSystem(catalogEntry)
     -- Below the pipes, under the last thing before the sink.
     for i, label in ipairs(circuit.switches or {}) do
         addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
+    end
+    -- A second source, below the ducts and joining them at the sink; the check valve
+    -- before it keeps this air out of the pack. At the first's pressure, since sources
+    -- of one color all read as the highest among them.
+    if circuit.fan then
+        local item, out = _demoCatalogItem(systemType, circuit.fan), sys.elements[#sys.elements]
+        addPanelControl(item, 0, 10)
+        local fan = sys.controls[#sys.controls]
+        fan.x = out.x - 8 * 2 / canvasW
+        fan.terminals, fan.voltage, fan.poweredColor = copyList(item.terminals), src.voltage, copyList(src.poweredColor)
+        table.insert(sys.wires, { id = fan.id .. "_to_" .. out.id, fromElementId = fan.id, toElementId = out.id,
+            fromTerminal = 2, toTerminal = 1, defaultColor = gray() })
     end
     -- Below the ducts, the controller and mode switch: logic, not flow, so unwired.
     if cabin then
@@ -4267,6 +4297,16 @@ function _convertLegacySchematicSystem(sys, report)
             c.spritePaths = { art.SPRITES[1], art.SPRITES[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
             bump("updated starter(s) and ignition(s) to their artwork")
+        end
+    end
+
+    -- Recirculation fans too, which also get ports; their wires settle as a pump's do, below.
+    for _, c in ipairs(sys.controls) do
+        if sys.systemType == "AIR CONDITIONING" and not c.spritePaths and tostring(c.id):find("^RECIRCULATION FAN_%d+$") then
+            c.spritePaths = { _recircFan.SPRITES[1], _recircFan.SPRITES[2] }
+            c.terminals = copyPorts(_FLUID_PUMP_TERMINALS)
+            c.radiusScale = (c.radiusScale or 1) * 2
+            bump("updated recirculation fan(s) to their artwork")
         end
     end
 
@@ -16037,10 +16077,11 @@ function demoAircraftCircuitsTest()
         local hasGauge = _DEMO_CIRCUITS[sys.systemType].gauge ~= nil
         local isFire = sys.systemType == "FIRE PROTECTION"
         local isCabin = sys.systemType == "PRESSURIZATION"
+        local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
             or 2 + #(_DEMO_CIRCUITS[sys.systemType].inline or {})
-        if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
-           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
+        if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
+           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or hasFan and -1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
@@ -16727,6 +16768,33 @@ function schematicEngineStartTest(label)
     if not demo or demo.id ~= label .. "_1" or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
     for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK }) do
         if not love.filesystem.getInfo(path) then return -4 end
+    end
+    return 1
+end
+
+-- A recirculation fan saved as a plain knob gets its artwork and ports once; the demo's
+-- feeds the air outlet with the pack valve shut, and never the pack.
+function schematicRecircFanTest()
+    local item = _demoCatalogItem("AIR CONDITIONING", "RECIRCULATION FAN")
+    if not item or item.spritePaths ~= _recircFan.SPRITES or item.gridSize ~= 4 then return -1 end
+    local saved = { id = "RECIRCULATION FAN_1", componentType = "source", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
+    local old = { systemType = "AIR CONDITIONING", wires = {}, elements = {}, controls = { saved } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(old, function() end) end
+    if not saved.spritePaths or saved.spritePaths[2] ~= _recircFan.SPRITES[2] or not saved.terminals or #saved.terminals ~= 2
+       or math.abs(saved.radiusScale - 0.4) > 1e-9 then return -2 end
+    local sys = _buildDemoCatalogSystem({ system = "AIR CONDITIONING" })
+    local gate, fan = sys.controls[1], sys.controls[2]
+    if not fan or fan.id ~= "RECIRCULATION FAN_1" then return -3 end
+    local types, positions = {}, {}
+    for _, list in ipairs({ sys.elements, sys.controls }) do
+        for _, e in ipairs(list) do types[e.id], positions[e.id] = e.componentType, { x = e.x, y = e.y } end
+    end
+    local graph = ModelGraph.buildGraph(sys.elements, sys.controls, sys.wires, types, positions)
+    local states = ModelSolver.solve(graph, { [fan.id] = true }, { [gate.id] = "open" })
+    if states["AIR OUTLET_1"] ~= ModelSolver.POWERED then return -4 end
+    if states["PACK_1"] == ModelSolver.POWERED or states["WATER SEPARATOR_1"] == ModelSolver.POWERED then return -5 end
+    for _, path in ipairs({ _recircFan.SPRITES[1], _recircFan.SPRITES[2], _recircFan.FLOW, _recircFan.BLADES, _recircFan.ARROWS }) do
+        if not love.filesystem.getInfo(path) then return -6 end
     end
     return 1
 end
@@ -18669,6 +18737,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicStarter_convertsToMotor",
         ["funcName"]={"schematicEngineStartTest"},
         ["funcParameters"]={"STARTER"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicRecircFan_feedsOutletOnly",
+        ["funcName"]={"schematicRecircFanTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicIgnition_convertsToExciter",
