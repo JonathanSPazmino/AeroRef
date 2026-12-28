@@ -1512,6 +1512,19 @@ function _fireLight.isLight(e)
     return e.spritePath == _fireLight.BODY or e.spritePath == _fireLight.ON_BODY
 end
 
+-- ICE WARNING LIGHT: the same for ICE AND RAIN PROTECTION's ice detectors, in amber.
+_iceLight = {
+    BODY = "Sprites/element_iceWarningLight.png",
+    ON_BODY = "Sprites/element_iceWarningLightOn.png",
+    ON_AMBER = "Sprites/element_iceWarningLightOnAmber.png",
+}
+gdsGui_schematic_setControlFluidSprite(_iceLight.BODY, nil, _iceLight.ON_BODY)
+gdsGui_schematic_setElementTrueColorSprite(_iceLight.ON_BODY, _iceLight.ON_AMBER)
+
+function _iceLight.isLight(e)
+    return e.spritePath == _iceLight.BODY or e.spritePath == _iceLight.ON_BODY
+end
+
 -- TEST SWITCH: a push-to-test button. At TEST it lights the fire warning lights
 -- it's linked to, whatever their detectors sense; the detectors don't change.
 -- Linked like a light is to its detectors, in c.linkedLights.
@@ -1527,6 +1540,7 @@ end
 -- elements it can be linked to. nil for anything else.
 function _fireLight.linkKind(entity)
     if _fireLight.isLight(entity) then return "linkedDetectors", _fireDetector.isDetector end
+    if _iceLight.isLight(entity) then return "linkedDetectors", _iceDetector.isDetector end
     if _fireLight.isSwitch(entity) then return "linkedLights", _fireLight.isLight end
 end
 
@@ -1539,8 +1553,8 @@ function _fireLight.isLinked(entity, targetId)
     return false
 end
 
--- Lights each light on canvas that has a linked detector sensing a fire, or is
--- linked to a switch at TEST.
+-- Lights each light on canvas that has a linked detector sensing a fire (or ice, for
+-- an ice warning light), or a fire one linked to a switch at TEST.
 function _fireLight.update(canvas)
     for _, light in ipairs(canvas.elements) do
         if _fireLight.isLight(light) then
@@ -1552,6 +1566,12 @@ function _fireLight.update(canvas)
                 if _fireLight.isSwitch(c) and c.detentIndex == 1 and _fireLight.isLinked(c, light.id) then isOn = true end
             end
             light.spritePath = isOn and _fireLight.ON_BODY or _fireLight.BODY
+        elseif _iceLight.isLight(light) then
+            local isOn = false
+            for _, d in ipairs(canvas.elements) do
+                if d.spritePath == _iceDetector.ICE_BODY and _fireLight.isLinked(light, d.id) then isOn = true end
+            end
+            light.spritePath = isOn and _iceLight.ON_BODY or _iceLight.BODY
         end
     end
 end
@@ -1568,7 +1588,8 @@ function _fireLight.linkRows(canvas, entity)
         end
     end
     if #rows == 0 then
-        rows[1] = { key = "__noLinks", label = _fireLight.isLight(entity) and "FIRE DETECTORS" or "WARNING LIGHTS",
+        rows[1] = { key = "__noLinks", label = _fireLight.isLight(entity) and "FIRE DETECTORS"
+            or _iceLight.isLight(entity) and "ICE DETECTORS" or "WARNING LIGHTS",
             target = "derived", choices = { "NONE PLACED" }, value = "" }
     end
     return rows
@@ -2424,11 +2445,10 @@ local SCHEMATIC_CATALOG = {
         -- HEAT just above gives -- a heated windshield panel, not a
         -- bleed-air flow node.
         { label = "WINDSHIELD HEAT", abbrev = "IRWH", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
-        -- Deliberately untagged, same reasoning FIRE WARNING LIGHT's own
-        -- comment gives one system over -- an indicator lamp, not a
-        -- connected/disconnected flow state, lit by ICE DETECTOR sensing
-        -- ice, not by anything passing through it.
-        { label = "ICE WARNING LIGHT", abbrev = "IRWL", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- An indicator lamp lit by its linked ice detectors, so an element, same as
+        -- FIRE WARNING LIGHT one system over (see _iceLight).
+        { label = "ICE WARNING LIGHT", abbrev = "IRWL", kind = "element", shapeType = "rect",
+          spritePath = _iceLight.BODY, gridW = 4, gridH = 4 },
     }},
     -- The yoke-to-surface command chain -- a plain WIRE network like
     -- ELECTRICAL (no pipeConnectors below), not a PIPE/DUCT carrying a
@@ -2708,7 +2728,7 @@ _DEMO_CIRCUITS = {
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE",
                                     switches = { "STARTER", "IGNITION" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
-                                    sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR" },
+                                    sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR", iceLight = "ICE WARNING LIGHT" },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
@@ -2718,7 +2738,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 40
+_DEMO_AIRCRAFT_REVISION = 41
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2983,7 +3003,8 @@ function _buildDemoCatalogSystem(catalogEntry)
         table.insert(sys.wires, { id = fan.id .. "_to_" .. out.id, fromElementId = fan.id, toElementId = out.id,
             fromTerminal = 2, toTerminal = 1, defaultColor = gray() })
     end
-    if circuit.iceDetector then -- unwired, under the outlet
+    if circuit.iceDetector then -- unwired, under the outlet, its warning light beside it
+        addElement(_demoCatalogItem(systemType, circuit.iceLight), gateHalf + GAP + sink.gridW / 2 - 8).y = toY(9)
         addElement(_demoCatalogItem(systemType, circuit.iceDetector), gateHalf + GAP + sink.gridW / 2).y = toY(9)
     end
     if circuit.tempController then -- unwired, under the first thing in line
@@ -4352,19 +4373,20 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
-    -- Fire warning lights saved while they were an OFF/ON control, told apart by
+    -- Fire and ice warning lights saved while they were an OFF/ON control, told apart by
     -- the id the catalog gave them: now an element, twice the size about the same
     -- center, under the same id. Its position leaves every snapshot's combination; of two that
     -- differed only by it, the one with the light off stays.
     for i = #sys.controls, 1, -1 do
         local c = sys.controls[i]
-        if sys.systemType == "FIRE PROTECTION" and not c.spritePaths
-           and tostring(c.id):find("^FIRE WARNING LIGHT_%d+$") then
+        local lightBody = sys.systemType == "FIRE PROTECTION" and tostring(c.id):find("^FIRE WARNING LIGHT_%d+$") and _fireLight.BODY
+            or sys.systemType == "ICE AND RAIN PROTECTION" and tostring(c.id):find("^ICE WARNING LIGHT_%d+$") and _iceLight.BODY
+        if lightBody and not c.spritePaths then
             local canvasW, canvasH = _demoCanvasSize()
             local size = 4 * (c.radiusScale or 1) * 0.045 * math.min(canvasW, canvasH)
             local w, h = size / canvasW, size / canvasH
             table.insert(sys.elements, {
-                id = c.id, label = c.label, shapeType = "rect", spritePath = _fireLight.BODY,
+                id = c.id, label = c.label, shapeType = "rect", spritePath = lightBody,
                 x = math.max(0, math.min(1 - w, (c.x or 0.5) - w / 2)), y = math.max(0, math.min(1 - h, (c.y or 0.5) - h / 2)),
                 w = w, h = h, rotation = c.rotation or 0, defaultColor = c.defaultColor, properties = c.properties or {},
                 groundDependent = c.groundDependent,
@@ -4382,7 +4404,7 @@ function _convertLegacySchematicSystem(sys, report)
                 if not kept[key] or isOff and not wasOff[key] then kept[key], wasOff[key] = snapshot, isOff end
             end
             sys.snapshots = kept
-            bump("updated fire warning light(s) to light with their detectors")
+            bump("updated warning light(s) to light with their detectors")
         end
     end
 
@@ -16240,9 +16262,9 @@ function demoAircraftCircuitsTest()
         local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
         local hasIceDetector = _DEMO_CIRCUITS[sys.systemType].iceDetector ~= nil
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
-            or ((hasFan or hasIceDetector) and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- the third: a cabin temp controller or an ice detector
+            or (hasIceDetector and 4 or hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- plus a cabin temp controller, or an ice detector and its light
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
-           or #sys.wires ~= numElements - ((isFire or isCabin or hasIceDetector) and 1 or 0) then return -100 - i end
+           or #sys.wires ~= numElements - (hasIceDetector and 2 or (isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
@@ -16343,6 +16365,42 @@ function schematicIceDetectorTest()
     if det.spritePath ~= _iceDetector.BODY then return -5 end
     for _, path in ipairs({ _iceDetector.BODY, _iceDetector.ICE_BODY, _iceDetector.ICE_COLOR }) do
         if not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
+-- An ice warning light saved as a control converts once, leaving its snapshots'
+-- combinations; it lights with any ice detector until it's linked to only some.
+function schematicIceWarningLightTest()
+    local item = _demoCatalogItem("ICE AND RAIN PROTECTION", "ICE WARNING LIGHT")
+    if not item or item.kind ~= "element" or item.spritePath ~= _iceLight.BODY then return -1 end
+    local id = "ICE WARNING LIGHT_1"
+    local offSnap, onSnap = { controls = {} }, { controls = {} }
+    local sys = { systemType = "ICE AND RAIN PROTECTION", wires = {}, elements = {},
+        controls = { { id = id, label = "IRWL", x = 0.5, y = 0.4, detentIndex = 1, radiusScale = 0.2 } },
+        snapshots = { [id .. "=0,V_1=1"] = offSnap, [id .. "=1,V_1=1"] = onSnap } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    local light = sys.elements[1]
+    if #sys.controls ~= 0 or #sys.elements ~= 1 or light.id ~= id or light.spritePath ~= _iceLight.BODY then return -2 end
+    if sys.snapshots["V_1=1"] ~= offSnap then return -3 end
+    local a, b = { id = "a", label = "A", spritePath = _iceDetector.BODY }, { id = "b", label = "B", spritePath = _iceDetector.BODY }
+    local canvas = { elements = { light, a, b }, controls = {} }
+    local function litBy(detector)
+        detector.spritePath = _iceDetector.ICE_BODY
+        _fireLight.update(canvas)
+        local isOn = light.spritePath == _iceLight.ON_BODY
+        detector.spritePath = _iceDetector.BODY
+        _fireLight.update(canvas)
+        return isOn and light.spritePath == _iceLight.BODY
+    end
+    if not litBy(a) or not litBy(b) then return -4 end
+    _fireLight.setLink(canvas, light, "b", false)
+    local rows = _fireLight.linkRows(canvas, light)
+    if #rows ~= 2 or rows[1].value ~= "LINKED" or rows[2].value ~= "UNLINKED" or not litBy(a) or litBy(b) then return -5 end
+    canvas.elements = { light }
+    if _fireLight.linkRows(canvas, light)[1].label ~= "ICE DETECTORS" then return -6 end
+    for _, path in pairs({ _iceLight.BODY, _iceLight.ON_BODY, _iceLight.ON_AMBER }) do
+        if not love.filesystem.getInfo(path) then return -7 end
     end
     return 1
 end
@@ -18991,6 +19049,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicIceDetector_convertsAndSensesIce",
         ["funcName"]={"schematicIceDetectorTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicIceWarningLight_followsLinkedDetectors",
+        ["funcName"]={"schematicIceWarningLightTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

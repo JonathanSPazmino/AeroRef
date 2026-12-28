@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 28 of 38, 10 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 29 of 38, 9 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT and AIR CONDITIONING are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -263,8 +263,10 @@ sets a cabin temperature that is reached while pack air flows (`_cabinTemp`), in
 tube and no-ice symbol presented, user picked the spray tube, 4 x 4, warm air blowing from its holes while
 air flows (`_antiIceOutlet`), in the demo (`_DEMO_AIRCRAFT_REVISION` 39). ICE DETECTOR (ICE AND
 RAIN PROTECTION) is done: probe, detector box and light beam presented, user picked the probe, 4 x 4, its
-control-mode ICE/CLEAR button growing ice on it (`_iceDetector`), ready for ICE WARNING LIGHT to follow; in
-the demo (`_DEMO_AIRCRAFT_REVISION` 40):
+control-mode ICE/CLEAR button growing ice on it (`_iceDetector`), in the demo
+(`_DEMO_AIRCRAFT_REVISION` 40). ICE WARNING LIGHT (ICE AND RAIN PROTECTION) is done: ICE lettering, snowflake,
+and both presented, user picked the lettering, 4 x 4, amber on the fire light's plate; now an element lit by
+its linked ice detectors (`_iceLight`), in the demo (`_DEMO_AIRCRAFT_REVISION` 41):
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -282,7 +284,7 @@ the demo (`_DEMO_AIRCRAFT_REVISION` 40):
 - [x] FIRE WARNING LIGHT (FIRE PROTECTION)
 - [x] HEAT EXCHANGER (AIR CONDITIONING)
 - [x] ICE DETECTOR (ICE AND RAIN PROTECTION)
-- [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
+- [x] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
 - [x] IGNITION (POWERPLANT)
 - [x] MODE SWITCH (PRESSURIZATION)
 - [x] OIL COOLER (POWERPLANT)
