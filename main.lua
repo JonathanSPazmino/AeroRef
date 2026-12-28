@@ -1310,10 +1310,25 @@ gdsGui_schematic_setControlFluidSprite(_heatExchanger.BODY, _heatExchanger.FLOW)
 gdsGui_schematic_setRotorSprite(_heatExchanger.BODY, { hasPipeWalls = true, frames = _heatExchanger.AIR, frameRate = 6 })
 _airOutlet.flowBodies[_heatExchanger.BODY] = true
 
+-- WATER SEPARATOR: the diagram symbol, a diamond holding a water drop, over a drain
+-- that is only drawn, not a port. The drop turns blue in control mode while air flows.
+_waterSeparator = {
+    GRID_W = 4, GRID_H = 4, OLD_W = 3, OLD_H = 2,
+    BODY = "Sprites/element_waterSeparator.png",
+    FLOW = "Sprites/element_waterSeparatorFlow.png",
+    DROP = "Sprites/element_waterSeparatorDrop.png",
+    TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 }, { x = 0.5, y = 0, exitX = 1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_waterSeparator.BODY, _waterSeparator.FLOW)
+gdsGui_schematic_setRotorSprite(_waterSeparator.BODY,
+    { hasPipeWalls = true, frames = { _waterSeparator.DROP }, frameRate = 1 })
+_airOutlet.flowBodies[_waterSeparator.BODY] = true
+
 -- In-line elements that were plain boxes before their artwork, for _convertLegacySchematicSystem.
 _inlineArt = {
     ["POWERPLANT"] = { ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter },
-    ["AIR CONDITIONING"] = { ["PACK"] = _pack, ["HEAT EXCHANGER"] = _heatExchanger },
+    ["AIR CONDITIONING"] = { ["PACK"] = _pack, ["HEAT EXCHANGER"] = _heatExchanger,
+        ["WATER SEPARATOR"] = _waterSeparator },
 }
 
 -- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
@@ -2427,7 +2442,8 @@ local SCHEMATIC_CATALOG = {
         -- condensed moisture out of the cooled air before it ever reaches
         -- MIX MANIFOLD.
         { label = "WATER SEPARATOR", abbrev = "ACWS", kind = "element", shapeType = "rect",
-          gridW = 3, gridH = 2, componentType = "path" },
+          spritePath = _waterSeparator.BODY, terminals = _waterSeparator.TERMINALS,
+          gridW = _waterSeparator.GRID_W, gridH = _waterSeparator.GRID_H, componentType = "path" },
         -- Modulates hot bleed air mixed back into the cooled pack air for
         -- temperature trim -- same CLOSED/OPEN gate pattern PACK VALVE
         -- above (and every other system's own SHUTOFF VALVE) uses.
@@ -2600,13 +2616,13 @@ _DEMO_CIRCUITS = {
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
-    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK" },
+    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR" },
                                     sink = "AIR OUTLET", supply = 45 },
 }
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 35
+_DEMO_AIRCRAFT_REVISION = 36
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -16742,7 +16758,7 @@ function schematicInlineArtTest(systemType, label)
     if e.fluidHidden then return -4 end
     _airOutlet.updateFlow({ elements = { e } }, {})
     if not e.fluidHidden then return -5 end
-    local paths = { art.BODY, art.FLOW, art.WHEEL }
+    local paths = { art.BODY, art.FLOW, art.WHEEL or art.DROP }
     for _, path in ipairs(art.AIR or {}) do table.insert(paths, path) end
     for _, path in ipairs(paths) do
         if not love.filesystem.getInfo(path) then return -6 end
@@ -18673,6 +18689,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicHeatExchanger_convertsAndFillsOnFlow",
         ["funcName"]={"schematicInlineArtTest"},
         ["funcParameters"]={"AIR CONDITIONING", "HEAT EXCHANGER"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicWaterSeparator_convertsAndFillsOnFlow",
+        ["funcName"]={"schematicInlineArtTest"},
+        ["funcParameters"]={"AIR CONDITIONING", "WATER SEPARATOR"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicOilFilter_convertsAndFillsOnFlow",
