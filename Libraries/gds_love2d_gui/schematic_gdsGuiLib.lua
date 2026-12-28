@@ -3098,6 +3098,7 @@ end
 --              r a fraction of the box's height; a negative rps mirrors the art too
 --   hasPipeWalls (optional) the body keeps the pipe-wall gray, its wheels lighter
 --   glowSprite (optional) drawn over the body in its own colors while running
+--   frames     (optional) sprites drawn likewise, in turn, at frameRate a second
 --   isSparking (optional) a control's glowSprite snaps and fades instead of pulsing,
 --              and holds steady while it isn't running
 --   isTinted   (optional) draws in its own resolved color instead of gray
@@ -7153,6 +7154,10 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
     else
         if isRunning and spec.glowSprite then
             _drawElementSprite(spec.glowSprite, -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a * pulse)
+        end
+        if isRunning and spec.frames then
+            local frame = spec.frames[math.floor(seconds * spec.frameRate) % #spec.frames + 1]
+            _drawElementSprite(frame, -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a)
         end
         if spec.hasPipeWalls then
             r = globApp.themeIsDark == false and _pipes.WALL_GRAY_DARK or _DEFAULT_COLOR[1]

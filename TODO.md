@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 22 of 38, 16 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 23 of 38, 15 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL and POWERPLANT are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -249,8 +249,10 @@ exciter box with igniter, and lighted button presented, user picked the exciter 
 bolt and the plug sparks (`_ignition`), in the demo too (`_DEMO_AIRCRAFT_REVISION` 33). PACK (AIR
 CONDITIONING) is done: air cycle machine, cut-open unit and hot-to-cold box presented, user picked the
 air cycle machine, 6 x 4, its two wheels spinning while air flows (`_pack`), in the demo
-(`_DEMO_AIRCRAFT_REVISION` 34). `_inlineArt` converts saved plain or split-pipe ones, for HEAT EXCHANGER
-and WATER SEPARATOR to join:
+(`_DEMO_AIRCRAFT_REVISION` 34). `_inlineArt` converts saved plain or split-pipe ones, for WATER
+SEPARATOR to join. HEAT EXCHANGER (AIR CONDITIONING) is done: cross-flow core, shell and tube, and
+diagram symbol presented, user picked shell and tube, 6 x 4, cooling air drifting round its tubes
+(`_heatExchanger`), ahead of the pack in the demo (`_DEMO_AIRCRAFT_REVISION` 35):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -266,7 +268,7 @@ and WATER SEPARATOR to join:
 - [x] FIRE BOTTLE (FIRE PROTECTION)
 - [x] FIRE DETECTOR (FIRE PROTECTION)
 - [x] FIRE WARNING LIGHT (FIRE PROTECTION)
-- [ ] HEAT EXCHANGER (AIR CONDITIONING)
+- [x] HEAT EXCHANGER (AIR CONDITIONING)
 - [ ] ICE DETECTOR (ICE AND RAIN PROTECTION)
 - [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
 - [x] IGNITION (POWERPLANT)
