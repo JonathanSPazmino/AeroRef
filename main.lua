@@ -846,6 +846,57 @@ function _cabin.statusText(canvas, e)
     return (e.cabinDump and "DUMP  " or _cabin.isAuto(canvas) and "AUTO  " or "MANUAL  ") .. doing
 end
 
+-- CABIN TEMP CONTROLLER (AIR CONDITIONING): the CONTROLLER's plate, with a
+-- thermometer in place of one dial. In control mode its sheet sets the cabin temperature (e.tempSet, in
+-- Fahrenheit) and e.tempNow, where the cabin is, moves there at RATE degrees a minute
+-- while conditioned air reaches an AIR OUTLET; with none it stays put. Where a PACK is
+-- placed that takes air through one: a recirculation fan alone conditions nothing.
+_cabinTemp = { BODY = "Sprites/element_cabinTempController.png", COLOR = "Sprites/element_cabinTempControllerColor.png",
+    MIN = 60, MAX = 85, DEFAULT_SET = 72, DEFAULT_NOW = 80, RATE = 4 }
+gdsGui_schematic_setElementTrueColorSprite(_cabinTemp.BODY, _cabinTemp.COLOR)
+
+function _cabinTemp.isController(e) return e.spritePath == _cabinTemp.BODY end
+
+function _cabinTemp.set(e)
+    return math.max(_cabinTemp.MIN, math.min(_cabinTemp.MAX, tonumber(e.tempSet) or _cabinTemp.DEFAULT_SET))
+end
+
+function _cabinTemp.now(e) return tonumber(e.tempNow) or _cabinTemp.DEFAULT_NOW end
+
+-- Whether air reaches an outlet, and whether it's conditioned.
+function _cabinTemp.air(canvas)
+    local hasAir, hasPack, isPackFed = false, false, false
+    for _, e in ipairs(canvas.elements) do
+        if e.spritePath == _airOutlet.BODY and e.fluidHidden == false then hasAir = true end
+        if e.spritePath == _pack.BODY then hasPack, isPackFed = true, isPackFed or e.fluidHidden == false end
+    end
+    return hasAir, hasAir and (isPackFed or not hasPack)
+end
+
+-- Runs every controller for dt seconds. Returns whether one is worth saving: it got
+-- where it was going, or passed another whole degree.
+function _cabinTemp.step(canvas, dt)
+    if canvas.mode ~= "control" then return false end
+    local shouldSave = false
+    local _, isConditioned = _cabinTemp.air(canvas)
+    for _, e in ipairs(isConditioned and canvas.elements or {}) do
+        local now, set = _cabinTemp.now(e), _cabinTemp.set(e)
+        if _cabinTemp.isController(e) and now ~= set then
+            local change = _cabinTemp.RATE * dt / 60
+            e.tempNow = set > now and math.min(set, now + change) or math.max(set, now - change)
+            shouldSave = shouldSave or e.tempNow == set or math.floor(e.tempNow) ~= math.floor(now)
+        end
+    end
+    return shouldSave
+end
+
+function _cabinTemp.statusText(canvas, e)
+    local hasAir, isConditioned = _cabinTemp.air(canvas)
+    if not isConditioned then return hasAir and "NO PACK AIR" or "NO AIR" end
+    local now, set = _cabinTemp.now(e), _cabinTemp.set(e)
+    return now > set and "COOLING" or now < set and "HEATING" or "HOLDING"
+end
+
 -- FIRE BOTTLE: a sphere of agent, its one port the discharge neck at the bottom.
 -- Its charge is e.fillPercent (nil is full), the level its fluid is drawn at;
 -- its pressure falls with it. Once something lets the agent out it all goes in
@@ -2490,10 +2541,9 @@ local SCHEMATIC_CATALOG = {
           spritePaths = _recircFan.SPRITES, gridSize = 4, componentType = "source", terminals = _FLUID_PUMP_TERMINALS },
         -- Deliberately untagged, same reasoning this system's own header
         -- comment gives -- a zone-temperature logic box, not a flow node.
-        -- defaultProperties = {"ZONE TEMP"} is the same free-text row
-        -- PRESSURIZATION's own CONTROLLER CABIN ALT/RATE already is.
+        -- Its settings are on its control-mode sheet (see _cabinTemp).
         { label = "CABIN TEMP CONTROLLER", abbrev = "ACTC", kind = "element", shapeType = "rect",
-          defaultProperties = {"ZONE TEMP"}, gridW = 4, gridH = 3 },
+          spritePath = _cabinTemp.BODY, gridW = 4, gridH = 3 },
         -- The consuming end — a cabin zone's own distribution vent,
         -- whatever it actually is. One generic entry rather than a
         -- separate catalog row per zone, same reasoning BLEED AIR OUTLET/
@@ -2634,13 +2684,13 @@ _DEMO_CIRCUITS = {
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
-                                    fan = "RECIRCULATION FAN",
+                                    fan = "RECIRCULATION FAN", tempController = "CABIN TEMP CONTROLLER",
                                     sink = "AIR OUTLET", supply = 45 },
 }
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 37
+_DEMO_AIRCRAFT_REVISION = 38
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2904,6 +2954,11 @@ function _buildDemoCatalogSystem(catalogEntry)
         fan.terminals, fan.voltage, fan.poweredColor = copyList(item.terminals), src.voltage, copyList(src.poweredColor)
         table.insert(sys.wires, { id = fan.id .. "_to_" .. out.id, fromElementId = fan.id, toElementId = out.id,
             fromTerminal = 2, toTerminal = 1, defaultColor = gray() })
+    end
+    if circuit.tempController then -- unwired, under the first thing in line
+        local e = addElement(_demoCatalogItem(systemType, circuit.tempController), gateHalf + GAP + inline[1].gridW / 2)
+        e.y = toY(10 - 1.5)
+        e.tempSet, e.tempNow = 72, 75 -- under a minute to go
     end
     -- Below the ducts, the controller and mode switch: logic, not flow, so unwired.
     if cabin then
@@ -4066,6 +4121,20 @@ function _convertLegacySchematicSystem(sys, report)
                 _growSavedElement(sys, e, pastEngine.gridW, pastEngine.gridH, _engine.GRID_W, _engine.GRID_H)
             end
             bump("updated engine(s) to turbine engine artwork")
+        end
+        -- Cabin temp controllers saved before they had artwork: the same size, so just
+        -- the sprite. A temperature typed in as a property is now what its slider sets.
+        if sys.systemType == "AIR CONDITIONING" and not e.spritePath
+           and tostring(e.id):find("^CABIN TEMP CONTROLLER_%d+$") then
+            e.spritePath = _cabinTemp.BODY
+            for i = #(e.properties or {}), 1, -1 do
+                local value = tostring(e.properties[i].key):upper() == "ZONE TEMP" and tostring(e.properties[i].value or "")
+                local degrees = value and tonumber(value:match("^%s*(%d+%.?%d*)[^%w]*[Ff]?%s*$"))
+                if degrees and (degrees < _cabinTemp.MIN or degrees > _cabinTemp.MAX) then degrees = nil end
+                e.tempSet = degrees or e.tempSet
+                if degrees or value == "" then table.remove(e.properties, i) end -- anything else stays as it was
+            end
+            bump("updated cabin temp controller(s) to their artwork")
         end
         -- In-line elements saved before they had artwork, told apart the same way: a
         -- plain box or, since placing one took it for a manifold, a set of split pipes,
@@ -6997,6 +7066,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.regulatorMaxPsi = e.regulatorMaxPsi
             el.cabinSetAlt, el.cabinSetRate, el.cabinAlt = e.cabinSetAlt, e.cabinSetRate, e.cabinAlt
             el.cabinMaxAlt, el.cabinMaxRate, el.cabinDump = e.cabinMaxAlt, e.cabinMaxRate, e.cabinDump
+            el.tempSet, el.tempNow = e.tempSet, e.tempNow
             el.reliefPsi = e.reliefPsi
             el.discBlown = e.discBlown
             el.linkedDetectors = _deepCopyTable(e.linkedDetectors)
@@ -10741,6 +10811,40 @@ function _cabin.tick(dt)
     if shouldSave or hasMoved then _requestSchematicSave() end
 end
 
+-- The same for the cabin's temperature.
+function _cabinTemp.tick(dt)
+    local canvas = _findSchematicCanvas()
+    local pageName = gdsGui_page_currentName()
+    if not canvas or (pageName ~= "SystemSchematic" and pageName ~= "SchematicFullScreen") then return end
+    local shouldSave = _cabinTemp.step(canvas, math.min(dt, 0.25))
+    if canvas.menu and _cabinTemp.refreshRows then _cabinTemp.refreshRows() end
+    if shouldSave then _requestSchematicSave() end
+end
+
+-- A cabin temp controller's control-mode pop-up: what to hold, and what the cabin is
+-- doing now.
+function _cabinTemp.controlRows(canvas, entity)
+    local setRow = { key = "elementControlSetTemp", label = "SET CABIN TEMP", target = "derived", numeric = true,
+        value = string.format("%.0f", _cabinTemp.set(entity)),
+        slider = { min = _cabinTemp.MIN, max = _cabinTemp.MAX, unit = "°F", format = "%.0f" } }
+    local nowRow = { key = "elementControlTempNow", label = "CABIN NOW", target = "derived", value = "" }
+    local statusRow = { key = "elementControlStatus", label = "STATUS", target = "derived", value = "" }
+    local function show()
+        nowRow.value = string.format("%.0f°F", _cabinTemp.now(entity))
+        statusRow.value = _cabinTemp.statusText(canvas, entity)
+    end
+    _cabinTemp.refreshRows = show
+    setRow.onChange = function()
+        entity.tempSet = math.floor((tonumber(setRow.value) or _cabinTemp.set(entity)) + 0.5)
+        entity.tempSet = _cabinTemp.set(entity)
+        setRow.value = string.format("%.0f", entity.tempSet)
+        show()
+        _requestSchematicSave()
+    end
+    show()
+    return { setRow, nowRow, statusRow }
+end
+
 -- A controller's control-mode pop-up: at AUTO what to hold and how fast to get
 -- there, at MANUAL how open the outflow valves are; then
 -- what the cabin is doing now, and a button that dumps it, or stops. That one
@@ -10926,6 +11030,7 @@ function love.update(dt)
     _fluidTick(dt)
     _fireBottle.tick(dt)
     _cabin.tick(dt)
+    _cabinTemp.tick(dt)
     local schematicCanvas = _findSchematicCanvas()
     if schematicCanvas then _fireLight.update(schematicCanvas) end
     -- Catches up any schematic save _requestSchematicSave() deferred (see its
@@ -13493,6 +13598,9 @@ function schematicElementStatusText(canvasName, elementId)
     if entity and _cabin.isController(entity) then
         return canvas.mode == "control" and string.format("%s %.0fFT", entity.cabinDump and "DUMP" or "CABIN", _cabin.alt(entity)) or nil
     end
+    if entity and _cabinTemp.isController(entity) then
+        return canvas.mode == "control" and string.format("CABIN %.0f°F", _cabinTemp.now(entity)) or nil
+    end
     return voltage
 end
 
@@ -13650,6 +13758,7 @@ function _elementControlRows(canvasName, elementId)
     end
     if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
     if entity and _cabin.isController(entity) then return _cabin.controlRows(canvas, entity) end
+    if entity and _cabinTemp.isController(entity) then return _cabinTemp.controlRows(canvas, entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
     if entity and _fireDetector.isDetector(entity) then return _fireDetector.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
@@ -16079,9 +16188,9 @@ function demoAircraftCircuitsTest()
         local isCabin = sys.systemType == "PRESSURIZATION"
         local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
-            or 2 + #(_DEMO_CIRCUITS[sys.systemType].inline or {})
+            or (hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- its cabin temp controller
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
-           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or hasFan and -1 or 0) then return -100 - i end
+           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
@@ -16768,6 +16877,46 @@ function schematicEngineStartTest(label)
     if not demo or demo.id ~= label .. "_1" or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
     for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK }) do
         if not love.filesystem.getInfo(path) then return -4 end
+    end
+    return 1
+end
+
+-- The cabin goes to the set temperature, at RATE, only in control mode and while
+-- conditioned air reaches the outlet; a saved box gets its artwork once.
+function schematicCabinTempTest()
+    local e, pack = { spritePath = _cabinTemp.BODY, tempSet = 70, tempNow = 75 }, { spritePath = _pack.BODY, fluidHidden = false }
+    local outlet = { spritePath = _airOutlet.BODY, fluidHidden = false }
+    local canvas = { mode = "control", elements = { e, pack, outlet }, controls = {} }
+    local function run()
+        _cabinTemp.step(canvas, 60) -- a minute
+        return string.format("%g %s", _cabinTemp.now(e), _cabinTemp.statusText(canvas, e))
+    end
+    if run() ~= "71 COOLING" or run() ~= "70 HOLDING" then return -1 end
+    e.tempSet = 80
+    if run() ~= "74 HEATING" then return -2 end
+    pack.fluidHidden = true -- only a fan feeding the outlet
+    if run() ~= "74 NO PACK AIR" then return -3 end
+    outlet.fluidHidden = true
+    if run() ~= "74 NO AIR" then return -4 end
+    outlet.fluidHidden, canvas.elements = false, { e, outlet } -- no pack drawn
+    if run() ~= "78 HEATING" then return -5 end
+    canvas.mode = "design"
+    if run() ~= "78 HEATING" then return -6 end
+    e.tempSet = 200
+    if _cabinTemp.set(e) ~= _cabinTemp.MAX then return -7 end
+    local function convert(value)
+        local old = { id = "CABIN TEMP CONTROLLER_1", shapeType = "rect", x = 0, y = 0, w = 0.1, h = 0.1,
+            properties = { { key = "ZONE TEMP", value = value }, { key = "NOTE", value = "keep" } } }
+        for _ = 1, 2 do
+            _convertLegacySchematicSystem({ systemType = "AIR CONDITIONING", wires = {}, controls = {}, elements = { old } }, function() end)
+        end
+        return old.spritePath == _cabinTemp.BODY and old.w == 0.1 and string.format("%s %d", tostring(old.tempSet), #old.properties)
+    end
+    if convert("68 F") ~= "68 1" or convert("") ~= "nil 1" or convert("AFT 70") ~= "nil 2" or convert("22") ~= "nil 2" then return -8 end
+    local item = _demoCatalogItem("AIR CONDITIONING", "CABIN TEMP CONTROLLER")
+    if not item or item.spritePath ~= _cabinTemp.BODY then return -9 end
+    for _, path in ipairs({ _cabinTemp.BODY, _cabinTemp.COLOR }) do
+        if not love.filesystem.getInfo(path) then return -10 end
     end
     return 1
 end
@@ -18737,6 +18886,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicStarter_convertsToMotor",
         ["funcName"]={"schematicEngineStartTest"},
         ["funcParameters"]={"STARTER"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicCabinTemp_followsSettingWithPackAir",
+        ["funcName"]={"schematicCabinTempTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicRecircFan_feedsOutletOnly",

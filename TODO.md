@@ -207,8 +207,8 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 25 of 38, 13 left). OXYGEN, FIRE PROTECTION,
-PRESSURIZATION, FUEL and POWERPLANT are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+(38 elements, 44 catalog items; checked ones are done: 26 of 38, 12 left). OXYGEN, FIRE PROTECTION,
+PRESSURIZATION, FUEL, POWERPLANT and AIR CONDITIONING are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
@@ -256,11 +256,14 @@ done: cyclone, vane box and diagram symbol presented, user picked the symbol, 4 
 while air flows (`_waterSeparator`), after the pack in the demo (`_DEMO_AIRCRAFT_REVISION` 36). RECIRCULATION FAN (AIR
 CONDITIONING) is done: duct fan, blower and fan with circling arrows presented, user picked the arrows,
 4 x 4, inlet and outlet like a pump (`_recircFan`), feeding the demo's air outlet past a check valve
-(`_DEMO_AIRCRAFT_REVISION` 37):
+(`_DEMO_AIRCRAFT_REVISION` 37). CABIN TEMP CONTROLLER (AIR CONDITIONING) is done: variants of the pressure
+CONTROLLER's plate presented, user picked the dial and thermometer, 4 x 3; its control-mode sheet
+sets a cabin temperature that is reached while pack air flows (`_cabinTemp`), in the demo
+(`_DEMO_AIRCRAFT_REVISION` 38):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
-- [ ] CABIN TEMP CONTROLLER (AIR CONDITIONING)
+- [x] CABIN TEMP CONTROLLER (AIR CONDITIONING)
 - [ ] CABLE RUN (FLIGHT CONTROLS)
 - [ ] CONTROL COLUMN (FLIGHT CONTROLS)
 - [ ] CONTROL SURFACE (FLIGHT CONTROLS)

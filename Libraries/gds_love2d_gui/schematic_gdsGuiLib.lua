@@ -3078,7 +3078,7 @@ function _pipes.fluidTopCut(e)
     return range.bottom - (range.bottom - range.top) * percent / 100
 end
 
--- Pairs an element's or control's body sprite (one given to setControlFluidSprite above)
+-- Pairs an element's or control's body sprite
 -- with a sprite drawn OVER it in its own colors, untinted — for a marking that
 -- must keep them whatever the flow or theme, e.g. a medical cross.
 _pipes.trueColorSprites = {}
@@ -7600,6 +7600,8 @@ local function _drawElement(canvas, e, signature)
             love.graphics.setColor(1, 1, 1, 1)
         elseif e.spritePath then
             _drawElementSprite(e.spritePath, ex, ey, ew, eh, r, g, b, a, e.rotation)
+            local colorPath = not isHalo and _pipes.trueColorSprites[e.spritePath]
+            if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)
         elseif e.shapeType == "pipeTree" then
             -- Checked ahead of e.shapePoints just below: a pipeTree element
