@@ -1392,6 +1392,19 @@ for _, body in ipairs(_recircFan.SPRITES) do
     } })
 end
 
+-- ANTI-ICE OUTLET: a spray tube, closed at both ends, with a row of holes. While air
+-- reaches it, in control mode, warm air blows out of them.
+_antiIceOutlet = {
+    BODY = "Sprites/element_antiIceOutlet.png",
+    FLOW = "Sprites/element_antiIceOutletFlow.png",
+    AIR = { "Sprites/element_antiIceOutletAir1.png", "Sprites/element_antiIceOutletAir2.png",
+        "Sprites/element_antiIceOutletAir3.png", "Sprites/element_antiIceOutletAir4.png" },
+    TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_antiIceOutlet.BODY, _antiIceOutlet.FLOW)
+gdsGui_schematic_setRotorSprite(_antiIceOutlet.BODY, { hasPipeWalls = true, frames = _antiIceOutlet.AIR, frameRate = 6 })
+_airOutlet.flowBodies[_antiIceOutlet.BODY] = true
+
 -- In-line elements that were plain boxes before their artwork, for _convertLegacySchematicSystem.
 _inlineArt = {
     ["POWERPLANT"] = { ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter },
@@ -2374,8 +2387,8 @@ local SCHEMATIC_CATALOG = {
         -- reasoning BLEED AIR OUTLET's own comment gives.
         -- suggestedName = "USER#_OUT" is the identical fill-in-the-blank
         -- template that one already uses.
-        { label = "ANTI-ICE OUTLET", abbrev = "IROU", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_OUT" },
+        { label = "ANTI-ICE OUTLET", abbrev = "IROU", kind = "element", shapeType = "rect",
+          spritePath = _antiIceOutlet.BODY, terminals = _antiIceOutlet.TERMINALS, gridW = 4, gridH = 4, componentType = "sink", suggestedName = "USER#_OUT" },
         -- Deliberately untagged, same reasoning this system's own header
         -- comment gives -- an ice-sensing probe, not a flow node: nothing
         -- bleed air passes THROUGH a detector the way it does through a
@@ -2690,7 +2703,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 38
+_DEMO_AIRCRAFT_REVISION = 39
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -4023,6 +4036,16 @@ function _convertLegacySchematicSystem(sys, report)
                 e.y = math.max(0, math.min(1 - e.h, e.y))
             end
             bump("updated air outlet(s) to current artwork")
+        end
+        -- Anti-ice outlets saved while they were a 2 x 2 circle: now 4 x 4 about the
+        -- same center.
+        if sys.systemType == "ICE AND RAIN PROTECTION" and e.shapeType == "circle" and not e.spritePath
+           and tostring(e.id):find("^ANTI%-ICE OUTLET_%d+$") then
+            e.shapeType = "rect"
+            e.spritePath = _antiIceOutlet.BODY
+            e.terminals = copyPorts(_antiIceOutlet.TERMINALS)
+            if e.x and e.y and e.w and e.h then _growSavedElement(sys, e, 2, 2, 4, 4) end
+            bump("updated anti-ice outlet(s) to spray tube artwork")
         end
         -- Oxygen masks saved while they were a 2 x 2 circle, told apart from the
         -- system's other circular sinks by their id, which placement builds
@@ -16266,6 +16289,31 @@ function schematicAirOutletTest()
     return 1
 end
 
+-- An anti-ice outlet saved as a circle becomes the 4 x 4 spray tube once, about the same
+-- center, and is filled only while air reaches it.
+function schematicAntiIceOutletTest()
+    local item = _demoCatalogItem("ICE AND RAIN PROTECTION", "ANTI-ICE OUTLET")
+    if not item or item.spritePath ~= _antiIceOutlet.BODY or item.gridW ~= 4 or item.gridH ~= 4 then return -1 end
+    local canvasW, canvasH = _demoCanvasSize()
+    local w, h = 4 / canvasW, 4 / canvasH
+    local e = { id = "ANTI-ICE OUTLET_1", shapeType = "circle", componentType = "sink", x = 0.5, y = 0.5, w = w, h = h }
+    local sys = { systemType = "ICE AND RAIN PROTECTION", wires = {}, controls = {}, elements = { e } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if e.spritePath ~= _antiIceOutlet.BODY or e.shapeType ~= "rect" or #e.terminals ~= 1 then return -2 end
+    if math.abs(e.w - 2 * w) > 1e-9 or math.abs(e.h - 2 * h) > 1e-9
+       or math.abs(e.x - (0.5 - w / 2)) > 1e-9 or math.abs(e.y - (0.5 - h / 2)) > 1e-9 then return -3 end
+    _airOutlet.updateFlow({ elements = { e } }, { [e.id] = { src = true } })
+    if e.fluidHidden then return -4 end
+    _airOutlet.updateFlow({ elements = { e } }, {})
+    if not e.fluidHidden then return -5 end
+    local paths = { _antiIceOutlet.BODY, _antiIceOutlet.FLOW }
+    for _, path in ipairs(_antiIceOutlet.AIR) do table.insert(paths, path) end
+    for _, path in ipairs(paths) do
+        if not love.filesystem.getInfo(path) then return -6 end
+    end
+    return 1
+end
+
 -- An oxygen mask saved as a circle becomes its own 4 x 4 art once, about the
 -- same center, and shows oxygen only while a source reaches it; the system's
 -- other circular sinks are left alone.
@@ -18880,6 +18928,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicAirOutlet_ventArtAndFlow",
         ["funcName"]={"schematicAirOutletTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicAntiIceOutlet_convertsAndFillsOnFlow",
+        ["funcName"]={"schematicAntiIceOutletTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 

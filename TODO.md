@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 26 of 38, 12 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 27 of 38, 11 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT and AIR CONDITIONING are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -259,8 +259,10 @@ CONDITIONING) is done: duct fan, blower and fan with circling arrows presented, 
 (`_DEMO_AIRCRAFT_REVISION` 37). CABIN TEMP CONTROLLER (AIR CONDITIONING) is done: variants of the pressure
 CONTROLLER's plate presented, user picked the dial and thermometer, 4 x 3; its control-mode sheet
 sets a cabin temperature that is reached while pack air flows (`_cabinTemp`), in the demo
-(`_DEMO_AIRCRAFT_REVISION` 38):
-- [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
+(`_DEMO_AIRCRAFT_REVISION` 38). ANTI-ICE OUTLET (ICE AND RAIN PROTECTION) is done: wing leading edge, spray
+tube and no-ice symbol presented, user picked the spray tube, 4 x 4, warm air blowing from its holes while
+air flows (`_antiIceOutlet`), in the demo (`_DEMO_AIRCRAFT_REVISION` 39):
+- [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
 - [x] CABIN TEMP CONTROLLER (AIR CONDITIONING)
