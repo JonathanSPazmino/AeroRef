@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 21 of 38, 17 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 22 of 38, 16 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL and POWERPLANT are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -246,7 +246,11 @@ filter symbol presented, user picked the symbol, 4 x 4 (`_oilFilter`), ahead of 
 motor presented, user picked the motor, 4 x 4; ON slides its pinion into the ring gear and both turn in
 control mode (`_starter`), and the demo has one (`_DEMO_AIRCRAFT_REVISION` 32). IGNITION (POWERPLANT) is done: igniter plug,
 exciter box with igniter, and lighted button presented, user picked the exciter box, 4 x 4; ON lights its
-bolt and the plug sparks (`_ignition`), in the demo too (`_DEMO_AIRCRAFT_REVISION` 33):
+bolt and the plug sparks (`_ignition`), in the demo too (`_DEMO_AIRCRAFT_REVISION` 33). PACK (AIR
+CONDITIONING) is done: air cycle machine, cut-open unit and hot-to-cold box presented, user picked the
+air cycle machine, 6 x 4, its two wheels spinning while air flows (`_pack`), in the demo
+(`_DEMO_AIRCRAFT_REVISION` 34). `_inlineArt` converts saved plain or split-pipe ones, for HEAT EXCHANGER
+and WATER SEPARATOR to join:
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -269,7 +273,7 @@ bolt and the plug sparks (`_ignition`), in the demo too (`_DEMO_AIRCRAFT_REVISIO
 - [x] MODE SWITCH (PRESSURIZATION)
 - [x] OIL COOLER (POWERPLANT)
 - [x] OIL FILTER (POWERPLANT)
-- [ ] PACK (AIR CONDITIONING)
+- [x] PACK (AIR CONDITIONING)
 - [x] PASSENGER MASK (OXYGEN)
 - [ ] PITOT HEAT (ICE AND RAIN PROTECTION)
 - [x] PRESSURE GAUGE (OXYGEN, FIRE PROTECTION)

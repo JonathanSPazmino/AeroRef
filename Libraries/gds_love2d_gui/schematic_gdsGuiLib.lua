@@ -3094,6 +3094,9 @@ end
 --              and tip radius as fractions of the box, blade count, one blade's
 --              art (its box is the stage's width by one blade spacing), rev/s
 --              (negative turns it the other way)
+--   wheels     (optional) { { x =, y =, r =, sprite =, rps = }, ... }: seen face on instead,
+--              r a fraction of the box's height; a negative rps mirrors the art too
+--   hasPipeWalls (optional) the body keeps the pipe-wall gray, its wheels lighter
 --   glowSprite (optional) drawn over the body in its own colors while running
 --   isSparking (optional) a control's glowSprite snaps and fades instead of pulsing,
 --              and holds steady while it isn't running
@@ -7151,7 +7154,19 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
         if isRunning and spec.glowSprite then
             _drawElementSprite(spec.glowSprite, -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a * pulse)
         end
-        for _, stage in ipairs(spec.stages) do
+        if spec.hasPipeWalls then
+            r = globApp.themeIsDark == false and _pipes.WALL_GRAY_DARK or _DEFAULT_COLOR[1]
+            g, b = r, r
+        end
+        for _, wheel in ipairs(spec.wheels or {}) do
+            local image = _loadElementSprite(wheel.sprite)
+            local iw, ih = image:getDimensions()
+            local size = 2 * wheel.r * eh
+            love.graphics.setColor(r, g, b, a)
+            love.graphics.draw(image, (wheel.x - 0.5) * ew, (wheel.y - 0.5) * eh, seconds * wheel.rps * 2 * math.pi,
+                size / iw * (wheel.rps < 0 and -1 or 1), size / ih, iw / 2, ih / 2)
+        end
+        for _, stage in ipairs(spec.stages or {}) do
             local image = _loadElementSprite(stage.sprite)
             local iw, ih = image:getDimensions()
             local step = 2 * math.pi / stage.blades
@@ -7568,7 +7583,7 @@ local function _drawElement(canvas, e, signature)
             else
                 local gray = _pipes.wallGray()
                 -- A rotor's blades need more light than a dark theme's pipe walls to read.
-                if _pipes.rotors[path] then gray = math.max(gray, globApp.themeIsDark == false and 0 or _DEFAULT_COLOR[1]) end
+                if _pipes.rotors[path] and not _pipes.rotors[path].hasPipeWalls then gray = math.max(gray, globApp.themeIsDark == false and 0 or _DEFAULT_COLOR[1]) end
                 r, g, b = gray, gray, gray
             end
             local isRunning = _pipes.isRotorRunning(canvas, e)

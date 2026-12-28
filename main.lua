@@ -1259,6 +1259,7 @@ gdsGui_schematic_setRotorSprite(_ignition.SPRITES[2],
 -- out high on the right (or the other way), its ports on grid lines at its 6 x 4
 -- size. Oil fills the tube while it reaches it.
 _oilCooler = {
+    GRID_W = 6, GRID_H = 4, OLD_W = 3, OLD_H = 2, -- its size now, and as a plain box
     BODY = "Sprites/element_oilCooler.png",
     FLOW = "Sprites/element_oilCoolerFlow.png",
     TERMINALS = { { x = -0.5, y = 0.25, exitX = -1, exitY = 0 }, { x = 0.5, y = -0.25, exitX = 1, exitY = 0 } },
@@ -1269,12 +1270,36 @@ _airOutlet.flowBodies[_oilCooler.BODY] = true
 -- OIL FILTER: the hydraulic-diagram filter symbol, a diamond with a dashed screen
 -- across it, its ports level on the left and right.
 _oilFilter = {
+    GRID_W = 4, GRID_H = 4, OLD_W = 3, OLD_H = 2,
     BODY = "Sprites/element_oilFilter.png",
     FLOW = "Sprites/element_oilFilterFlow.png",
     TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 }, { x = 0.5, y = 0, exitX = 1, exitY = 0 } },
 }
 gdsGui_schematic_setControlFluidSprite(_oilFilter.BODY, _oilFilter.FLOW)
 _airOutlet.flowBodies[_oilFilter.BODY] = true
+
+-- PACK: an air cycle machine, its compressor and turbine wheels on one shaft and the
+-- air looping up through a heat exchanger between them. The wheels turn in control
+-- mode while air reaches it.
+_pack = {
+    GRID_W = 6, GRID_H = 4, OLD_W = 4, OLD_H = 3,
+    BODY = "Sprites/element_pack.png",
+    FLOW = "Sprites/element_packFlow.png",
+    WHEEL = "Sprites/element_packWheel.png",
+    TERMINALS = { { x = -0.5, y = 0, exitX = -1, exitY = 0 }, { x = 0.5, y = 0, exitX = 1, exitY = 0 } },
+}
+gdsGui_schematic_setControlFluidSprite(_pack.BODY, _pack.FLOW)
+gdsGui_schematic_setRotorSprite(_pack.BODY, { hasPipeWalls = true, wheels = { -- places in its 1620 x 1080 drawing
+    { x = 400 / 1620, y = 560 / 1080, r = 203 / 1080, sprite = _pack.WHEEL, rps = 0.4 },
+    { x = 1220 / 1620, y = 560 / 1080, r = 203 / 1080, sprite = _pack.WHEEL, rps = -0.4 },
+} })
+_airOutlet.flowBodies[_pack.BODY] = true
+
+-- In-line elements that were plain boxes before their artwork, for _convertLegacySchematicSystem.
+_inlineArt = {
+    ["POWERPLANT"] = { ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter },
+    ["AIR CONDITIONING"] = { ["PACK"] = _pack },
+}
 
 -- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
 -- sprays, in the feeding duct's color, only while agent reaches it.
@@ -2373,10 +2398,10 @@ local SCHEMATIC_CATALOG = {
         -- switch (PACK VALVE above already gates whether bleed air reaches
         -- it at all), so an element rather than a control, same "just
         -- carries/conditions whatever reaches it" componentType "path"
-        -- DUCT/MANIFOLD use. Placeholder rect geometry, same bare-geometry
-        -- treatment DUCT/BUS already get, until real art exists.
+        -- DUCT/MANIFOLD use.
         { label = "PACK", abbrev = "ACPK", kind = "element", shapeType = "rect",
-          gridW = 4, gridH = 3, componentType = "path" },
+          spritePath = _pack.BODY, terminals = _pack.TERMINALS,
+          gridW = _pack.GRID_W, gridH = _pack.GRID_H, componentType = "path" },
         -- Same new-concept, non-user-operated "path" treatment PACK just
         -- above gives -- a ram-air-cooled heat exchanger, not a switchable
         -- item.
@@ -2559,13 +2584,13 @@ _DEMO_CIRCUITS = {
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
-    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE",
+    ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "PACK" },
                                     sink = "AIR OUTLET", supply = 45 },
 }
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 33
+_DEMO_AIRCRAFT_REVISION = 34
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3980,13 +4005,13 @@ function _convertLegacySchematicSystem(sys, report)
             end
             bump("updated engine(s) to turbine engine artwork")
         end
-        -- Oil coolers and filters saved before they had artwork, told apart the same way: a plain
-        -- 3 x 2 box or, since placing one took it for a manifold, a set of split pipes,
+        -- In-line elements saved before they had artwork, told apart the same way: a
+        -- plain box or, since placing one took it for a manifold, a set of split pipes,
         -- whose trunk becomes the inlet and tubes the outlet.
-        local oilArt = sys.systemType == "POWERPLANT" and not e.spritePath
-            and ({ ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter })[tostring(e.id):match("^(.-)_%d+$") or ""]
-        if oilArt then
-            local gridW, gridH = 3, 2
+        local inlineArt = not e.spritePath and _inlineArt[sys.systemType or ""]
+        inlineArt = inlineArt and inlineArt[tostring(e.id):match("^(.-)_%d+$") or ""]
+        if inlineArt then
+            local gridW, gridH = inlineArt.OLD_W, inlineArt.OLD_H
             if e.shapeType == "pipeTree" then
                 local _, _, cols, rows = _manifoldShapeAndTerminals(tonumber(e.manifoldPortCount))
                 gridW, gridH = cols, rows
@@ -3996,10 +4021,10 @@ function _convertLegacySchematicSystem(sys, report)
                 end
             end
             e.shapeType, e.shapePoints, e.pipeRoutes, e.manifoldPortCount = "rect", nil, nil, nil
-            e.spritePath = oilArt.BODY
-            e.terminals = copyPorts(oilArt.TERMINALS)
-            if e.x and e.y and e.w and e.h then _growSavedElement(sys, e, gridW, gridH, oilArt == _oilCooler and 6 or 4, 4) end
-            bump("updated oil cooler(s) and filter(s) to their artwork")
+            e.spritePath = inlineArt.BODY
+            e.terminals = copyPorts(inlineArt.TERMINALS)
+            if e.x and e.y and e.w and e.h then _growSavedElement(sys, e, gridW, gridH, inlineArt.GRID_W, inlineArt.GRID_H) end
+            bump("updated in-line element(s) to their artwork")
         end
         -- Fire bottles saved while they were a 3 x 3 circle, told apart the
         -- same way: now 4 x 4 about the same center.
@@ -15981,7 +16006,7 @@ function demoAircraftCircuitsTest()
         local isFire = sys.systemType == "FIRE PROTECTION"
         local isCabin = sys.systemType == "PRESSURIZATION"
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
-            or _DEMO_CIRCUITS[sys.systemType].inline and 4 or 2 -- POWERPLANT: its oil filter and cooler
+            or 2 + #(_DEMO_CIRCUITS[sys.systemType].inline or {})
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
            or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
@@ -16674,34 +16699,34 @@ function schematicEngineStartTest(label)
     return 1
 end
 
--- An oil cooler or filter saved as a plain box converts once, about the same center,
--- and holds oil only while some reaches it.
-function schematicOilLineTest(label)
-    local art, width = _oilCooler, 6
-    if label == "OIL FILTER" then art, width = _oilFilter, 4 end
-    local item = _demoCatalogItem("POWERPLANT", label)
-    if not item or item.spritePath ~= art.BODY or item.gridW ~= width or item.gridH ~= 4 then return -1 end
+-- An in-line element (_inlineArt) saved as a plain box converts once, about the same center,
+-- and is filled only while some reaches it.
+function schematicInlineArtTest(systemType, label)
+    local art = _inlineArt[systemType][label]
+    local item = _demoCatalogItem(systemType, label)
+    if not item or item.spritePath ~= art.BODY or item.gridW ~= art.GRID_W or item.gridH ~= art.GRID_H then return -1 end
     local canvasW, canvasH = _demoCanvasSize()
-    local w, h = 6 / canvasW, 4 / canvasH
+    local w, h = art.OLD_W * 2 / canvasW, art.OLD_H * 2 / canvasH
+    local newW, newH = art.GRID_W * 2 / canvasW, art.GRID_H * 2 / canvasH
     local e = { id = label .. "_1", shapeType = "rect", componentType = "path", x = 0.5, y = 0.5, w = w, h = h }
-    local sys = { systemType = "POWERPLANT", wires = {}, controls = {}, elements = { e } }
+    local sys = { systemType = systemType, wires = {}, controls = {}, elements = { e } }
     for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
     if e.spritePath ~= art.BODY or #e.terminals ~= 2 then return -2 end
-    if math.abs(e.w - width / 3 * w) > 1e-9 or math.abs(e.h - 2 * h) > 1e-9
-       or math.abs(e.x - (0.5 - (width / 3 - 1) * w / 2)) > 1e-9 or math.abs(e.y - (0.5 - h / 2)) > 1e-9 then return -3 end
+    if math.abs(e.w - newW) > 1e-9 or math.abs(e.h - newH) > 1e-9
+       or math.abs(e.x - (0.5 - (newW - w) / 2)) > 1e-9 or math.abs(e.y - (0.5 - (newH - h) / 2)) > 1e-9 then return -3 end
     -- One the placement grid had turned into a manifold.
     local rows, _, cols, gridH, routes = _manifoldShapeAndTerminals(3)
     local split = { id = label .. "_2", shapeType = "pipeTree", componentType = "path", x = 0.4, y = 0.4,
         w = cols * 2 / canvasW, h = gridH * 2 / canvasH, shapePoints = _shapePoly.pointsFromRows(rows), pipeRoutes = routes, manifoldPortCount = 3 }
     local wire = { id = "w", fromElementId = split.id, fromTerminal = 4, toElementId = "x" }
-    _convertLegacySchematicSystem({ systemType = "POWERPLANT", wires = { wire }, controls = {}, elements = { split } }, function() end)
+    _convertLegacySchematicSystem({ systemType = systemType, wires = { wire }, controls = {}, elements = { split } }, function() end)
     if split.spritePath ~= art.BODY or split.shapeType ~= "rect" or split.shapePoints or split.pipeRoutes
-       or wire.fromTerminal ~= 2 or math.abs(split.w - width / 3 * w) > 1e-9 or math.abs(split.h - 2 * h) > 1e-9 then return -7 end
+       or wire.fromTerminal ~= 2 or math.abs(split.w - newW) > 1e-9 or math.abs(split.h - newH) > 1e-9 then return -7 end
     _airOutlet.updateFlow({ elements = { e } }, { [e.id] = { src = true } })
     if e.fluidHidden then return -4 end
     _airOutlet.updateFlow({ elements = { e } }, {})
     if not e.fluidHidden then return -5 end
-    for _, path in ipairs({ art.BODY, art.FLOW }) do
+    for _, path in ipairs({ art.BODY, art.FLOW, art.WHEEL }) do
         if not love.filesystem.getInfo(path) then return -6 end
     end
     return 1
@@ -18618,13 +18643,18 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicOilCooler_convertsAndFillsOnFlow",
-        ["funcName"]={"schematicOilLineTest"},
-        ["funcParameters"]={"OIL COOLER"},
+        ["funcName"]={"schematicInlineArtTest"},
+        ["funcParameters"]={"POWERPLANT", "OIL COOLER"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicPack_convertsAndFillsOnFlow",
+        ["funcName"]={"schematicInlineArtTest"},
+        ["funcParameters"]={"AIR CONDITIONING", "PACK"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicOilFilter_convertsAndFillsOnFlow",
-        ["funcName"]={"schematicOilLineTest"},
-        ["funcParameters"]={"OIL FILTER"},
+        ["funcName"]={"schematicInlineArtTest"},
+        ["funcParameters"]={"POWERPLANT", "OIL FILTER"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicEngine_growsClearAndRunsOnFlow",
