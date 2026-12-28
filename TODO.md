@@ -207,8 +207,8 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 20 of 38, 18 left). OXYGEN, FIRE PROTECTION,
-PRESSURIZATION and FUEL are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
+(38 elements, 44 catalog items; checked ones are done: 21 of 38, 17 left). OXYGEN, FIRE PROTECTION,
+PRESSURIZATION, FUEL and POWERPLANT are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
 `schematicElementPlacementConfigured` matches), so it never needed dedicated artwork; it was only
@@ -244,7 +244,9 @@ serpentine, 6 x 4, its tube filling with oil (`_oilCooler`), and it sits in the 
 filter symbol presented, user picked the symbol, 4 x 4 (`_oilFilter`), ahead of the cooler in the demo
 (`_DEMO_AIRCRAFT_REVISION` 31). STARTER (POWERPLANT) is done: rotary selector, push button and starter
 motor presented, user picked the motor, 4 x 4; ON slides its pinion into the ring gear and both turn in
-control mode (`_starter`), and the demo has one (`_DEMO_AIRCRAFT_REVISION` 32):
+control mode (`_starter`), and the demo has one (`_DEMO_AIRCRAFT_REVISION` 32). IGNITION (POWERPLANT) is done: igniter plug,
+exciter box with igniter, and lighted button presented, user picked the exciter box, 4 x 4; ON lights its
+bolt and the plug sparks (`_ignition`), in the demo too (`_DEMO_AIRCRAFT_REVISION` 33):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -263,7 +265,7 @@ control mode (`_starter`), and the demo has one (`_DEMO_AIRCRAFT_REVISION` 32):
 - [ ] HEAT EXCHANGER (AIR CONDITIONING)
 - [ ] ICE DETECTOR (ICE AND RAIN PROTECTION)
 - [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
-- [ ] IGNITION (POWERPLANT)
+- [x] IGNITION (POWERPLANT)
 - [x] MODE SWITCH (PRESSURIZATION)
 - [x] OIL COOLER (POWERPLANT)
 - [x] OIL FILTER (POWERPLANT)

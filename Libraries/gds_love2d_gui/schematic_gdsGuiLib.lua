@@ -3095,6 +3095,8 @@ end
 --              art (its box is the stage's width by one blade spacing), rev/s
 --              (negative turns it the other way)
 --   glowSprite (optional) drawn over the body in its own colors while running
+--   isSparking (optional) a control's glowSprite snaps and fades instead of pulsing,
+--              and holds steady while it isn't running
 --   isTinted   (optional) draws in its own resolved color instead of gray
 --   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
 --              behind the body while running
@@ -7134,6 +7136,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
     if not spec or (isUnder and not (isRunning and spec.halo)) then return end
     local seconds = _pipes.rotorTime[e] or 0
     local pulse = 0.86 + 0.14 * math.sin(seconds * 5)
+    if spec.isSparking then pulse = 1 - 0.8 * (seconds * 3 % 1) end
     love.graphics.push()
     love.graphics.translate(ex + ew / 2, ey + eh / 2)
     love.graphics.rotate(math.rad(e.rotation or 0))
@@ -11317,7 +11320,7 @@ local function _drawControl(canvas, c, signature)
         end
         if spritePath then
             _drawElementSprite(spritePath, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, c.rotation)
-            _pipes.drawRotor(c, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, false, false, spritePath)
+            _pipes.drawRotor(c, cx - rad, cy - rad, rad * 2, rad * 2, rr, gg, bb, aa, true, false, spritePath)
         else
             love.graphics.setColor(rr, gg, bb, aa)
             love.graphics.circle("line", cx, cy, rad)
@@ -13300,6 +13303,11 @@ function gdsGui_schematic_update(dt)
             end
             for _, c in ipairs(canvas.controls) do
                 if _pipes.isControlRotorRunning(canvas, c) then _pipes.rotorTime[c] = (_pipes.rotorTime[c] or 0) + dt end
+            end
+        elseif canvas.mode == "design" then
+            for _, c in ipairs(canvas.controls) do
+                local spec = c.spritePaths and _pipes.rotors[c.spritePaths[c.detentIndex + 1] or ""]
+                if spec and spec.isSparking then _pipes.rotorTime[c] = nil end
             end
         end
         if canvas.page ~= activePageName then goto continue end

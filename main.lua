@@ -1244,6 +1244,17 @@ for i, pinionX in ipairs({ 650, 755 }) do -- its center in each position's 1080 
     } })
 end
 
+-- IGNITION: an exciter box wired to an igniter plug. ON lights its bolt amber and
+-- the plug sparks, snapping in control mode.
+_ignition = {
+    SPRITES = { "Sprites/control_ignitionOff.png", "Sprites/control_ignitionOn.png" },
+    LIT = "Sprites/control_ignitionOnAmber.png",
+    SPARK = "Sprites/control_ignitionSpark.png",
+}
+gdsGui_schematic_setElementTrueColorSprite(_ignition.SPRITES[2], _ignition.LIT)
+gdsGui_schematic_setRotorSprite(_ignition.SPRITES[2],
+    { isTinted = true, isSparking = true, stages = {}, glowSprite = _ignition.SPARK })
+
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
 -- out high on the right (or the other way), its ports on grid lines at its 6 x 4
 -- size. Oil fills the tube while it reaches it.
@@ -2181,7 +2192,8 @@ local SCHEMATIC_CATALOG = {
           spritePaths = _starter.SPRITES, gridSize = 4 },
         -- Deliberately untagged, same reasoning STARTER just above gives --
         -- the ignition system's own ON/OFF, not a flow node.
-        { label = "IGNITION", abbrev = "PPIG", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        { label = "IGNITION", abbrev = "PPIG", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _ignition.SPRITES, gridSize = 4 },
     }},
     -- Wing/engine anti-ice bleed-air ducting -- a gas DUCT system like
     -- PNEUMATICS/PRESSURIZATION/OXYGEN/FIRE PROTECTION (model/media/
@@ -2542,7 +2554,7 @@ _DEMO_CIRCUITS = {
                                     tee = "MANIFOLD", disc = "THERMAL DISCHARGE INDICATOR", inline = { "CHECK VALVE" },
                                     detector = "FIRE DETECTOR", zone = "ENG 1", panel = { "FIRE WARNING LIGHT", "TEST SWITCH" } },
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE",
-                                    switches = { "STARTER" } },
+                                    switches = { "STARTER", "IGNITION" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
                                     sink = "ANTI-ICE OUTLET", supply = 45 },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
@@ -2553,7 +2565,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 32
+_DEMO_AIRCRAFT_REVISION = 33
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -4190,12 +4202,14 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
-    -- Starters saved while they were a plain knob, likewise.
+    -- Starters and ignitions saved while they were a plain knob, likewise.
     for _, c in ipairs(sys.controls) do
-        if sys.systemType == "POWERPLANT" and not c.spritePaths and tostring(c.id):find("^STARTER_%d+$") then
-            c.spritePaths = { _starter.SPRITES[1], _starter.SPRITES[2] }
+        local art = sys.systemType == "POWERPLANT" and not c.spritePaths
+            and ({ STARTER = _starter, IGNITION = _ignition })[tostring(c.id):match("^(.-)_%d+$") or ""]
+        if art then
+            c.spritePaths = { art.SPRITES[1], art.SPRITES[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
-            bump("updated starter(s) to starter motor artwork")
+            bump("updated starter(s) and ignition(s) to their artwork")
         end
     end
 
@@ -16640,19 +16654,21 @@ function schematicEngineTest()
     return 1
 end
 
--- A starter saved as a plain knob becomes the motor once, twice the size, and its
--- pinion and ring gear stay meshed.
-function schematicStarterTest()
-    local item = _demoCatalogItem("POWERPLANT", "STARTER")
-    if not item or item.spritePaths ~= _starter.SPRITES or item.gridSize ~= 4 then return -1 end
-    local starter = { id = "STARTER_1", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
+-- A starter or ignition saved as a plain knob gets its artwork once, twice the size,
+-- and the demo has one of each.
+function schematicEngineStartTest(label)
+    local art, index = _starter, 2
+    if label == "IGNITION" then art, index = _ignition, 3 end
+    local item = _demoCatalogItem("POWERPLANT", label)
+    if not item or item.spritePaths ~= art.SPRITES or item.gridSize ~= 4 then return -1 end
+    local starter = { id = label .. "_1", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
     local sys = { systemType = "POWERPLANT", wires = {}, elements = {}, controls = { starter } }
     for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
-    if not starter.spritePaths or starter.spritePaths[2] ~= _starter.SPRITES[2]
+    if not starter.spritePaths or starter.spritePaths[2] ~= art.SPRITES[2]
        or math.abs(starter.radiusScale - 0.4) > 1e-9 or starter.detentIndex ~= 1 then return -2 end
-    local demo = _buildDemoCatalogSystem({ system = "POWERPLANT" }).controls[2]
-    if not demo or demo.id ~= "STARTER_1" or demo.spritePaths[1] ~= _starter.SPRITES[1] then return -3 end
-    for _, path in ipairs({ _starter.SPRITES[1], _starter.SPRITES[2], _starter.TOOTH }) do
+    local demo = _buildDemoCatalogSystem({ system = "POWERPLANT" }).controls[index]
+    if not demo or demo.id ~= label .. "_1" or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
+    for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK }) do
         if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
@@ -18592,8 +18608,13 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicStarter_convertsToMotor",
-        ["funcName"]={"schematicStarterTest"},
-        ["funcParameters"]={0},
+        ["funcName"]={"schematicEngineStartTest"},
+        ["funcParameters"]={"STARTER"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicIgnition_convertsToExciter",
+        ["funcName"]={"schematicEngineStartTest"},
+        ["funcParameters"]={"IGNITION"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicOilCooler_convertsAndFillsOnFlow",
