@@ -1481,6 +1481,21 @@ function _fireDetector.isDetector(e)
     return e.spritePath == _fireDetector.BODY or e.spritePath == _fireDetector.FIRE_BODY
 end
 
+-- ICE DETECTOR (ICE AND RAIN PROTECTION): a probe standing out of the skin, wired to
+-- nothing. As above, which sprite it shows is its state, set by its pop-up's ICE/CLEAR
+-- button. The two bodies are the same art; ice and a lit lamp are drawn over the second.
+_iceDetector = {
+    BODY = "Sprites/element_iceDetector.png",
+    ICE_BODY = "Sprites/element_iceDetectorIce.png",
+    ICE_COLOR = "Sprites/element_iceDetectorIceColor.png",
+}
+gdsGui_schematic_setControlFluidSprite(_iceDetector.BODY, nil, _iceDetector.ICE_BODY)
+gdsGui_schematic_setElementTrueColorSprite(_iceDetector.ICE_BODY, _iceDetector.ICE_COLOR)
+
+function _iceDetector.isDetector(e)
+    return e.spritePath == _iceDetector.BODY or e.spritePath == _iceDetector.ICE_BODY
+end
+
 -- FIRE WARNING LIGHT: an annunciator lit by the canvas's fire detectors. It
 -- watches every detector until its PROPERTIES menu links it to only some of
 -- them (e.linkedDetectors, a list of their ids; nil is all, including any added
@@ -2397,7 +2412,7 @@ local SCHEMATIC_CATALOG = {
         -- which surface this particular probe covers (WING/TAIL/ENGINE/...),
         -- same free-text row FIRE DETECTOR's own ZONE already is.
         { label = "ICE DETECTOR", abbrev = "IRID", kind = "element", shapeType = "rect",
-          defaultProperties = {"ZONE"}, gridW = 3, gridH = 2 },
+          spritePath = _iceDetector.BODY, defaultProperties = {"ZONE"}, gridW = 4, gridH = 4 },
         -- Deliberately untagged, same reasoning ICE DETECTOR just above
         -- gives -- an electrically-heated pitot tube, not a bleed-air flow
         -- node: current, not duct air, is what actually heats this one. No
@@ -2693,7 +2708,7 @@ _DEMO_CIRCUITS = {
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE",
                                     switches = { "STARTER", "IGNITION" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
-                                    sink = "ANTI-ICE OUTLET", supply = 45 },
+                                    sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR" },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
@@ -2703,7 +2718,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 39
+_DEMO_AIRCRAFT_REVISION = 40
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2967,6 +2982,9 @@ function _buildDemoCatalogSystem(catalogEntry)
         fan.terminals, fan.voltage, fan.poweredColor = copyList(item.terminals), src.voltage, copyList(src.poweredColor)
         table.insert(sys.wires, { id = fan.id .. "_to_" .. out.id, fromElementId = fan.id, toElementId = out.id,
             fromTerminal = 2, toTerminal = 1, defaultColor = gray() })
+    end
+    if circuit.iceDetector then -- unwired, under the outlet
+        addElement(_demoCatalogItem(systemType, circuit.iceDetector), gateHalf + GAP + sink.gridW / 2).y = toY(9)
     end
     if circuit.tempController then -- unwired, under the first thing in line
         local e = addElement(_demoCatalogItem(systemType, circuit.tempController), gateHalf + GAP + inline[1].gridW / 2)
@@ -4036,6 +4054,13 @@ function _convertLegacySchematicSystem(sys, report)
                 e.y = math.max(0, math.min(1 - e.h, e.y))
             end
             bump("updated air outlet(s) to current artwork")
+        end
+        -- Ice detectors saved while they were a plain 3 x 2 box: now 4 x 4.
+        if sys.systemType == "ICE AND RAIN PROTECTION" and not e.spritePath
+           and tostring(e.id):find("^ICE DETECTOR_%d+$") then
+            e.spritePath = _iceDetector.BODY
+            if e.x and e.y and e.w and e.h then _growSavedElement(sys, e, 3, 2, 4, 4) end
+            bump("updated ice detector(s) to probe artwork")
         end
         -- Anti-ice outlets saved while they were a 2 x 2 circle: now 4 x 4 about the
         -- same center.
@@ -10982,18 +11007,20 @@ function _thermalDisc.controlRows(entity)
 end
 
 -- A fire detector's control-mode pop-up: what it senses, and one button that
--- starts or clears a fire in its zone.
+-- starts or clears a fire in its zone. An ice detector's is the same, for ice.
 function _fireDetector.controlRows(entity)
+    local body, alarmBody, alarm = _fireDetector.BODY, _fireDetector.FIRE_BODY, "FIRE"
+    if _iceDetector.isDetector(entity) then body, alarmBody, alarm = _iceDetector.BODY, _iceDetector.ICE_BODY, "ICE" end
     local stateRow = { key = "elementControlDetector", label = "SENSING", target = "derived", value = "" }
     local button = { key = "elementControlDetectorButton", choices = { "" } }
     local function show()
-        local isFire = entity.spritePath == _fireDetector.FIRE_BODY
-        stateRow.value = isFire and "FIRE" or "NORMAL"
-        button.choices[1] = isFire and "CLEAR" or "FIRE"
-        button.isDestructive = not isFire
+        local isAlarm = entity.spritePath == alarmBody
+        stateRow.value = isAlarm and alarm or "NORMAL"
+        button.choices[1] = isAlarm and "CLEAR" or alarm
+        button.isDestructive = not isAlarm
     end
     button.onChange = function()
-        entity.spritePath = entity.spritePath == _fireDetector.FIRE_BODY and _fireDetector.BODY or _fireDetector.FIRE_BODY
+        entity.spritePath = entity.spritePath == alarmBody and body or alarmBody
         local canvas = _findSchematicCanvas()
         if canvas then _fireLight.update(canvas) end
         show()
@@ -13613,6 +13640,7 @@ function schematicElementStatusText(canvasName, elementId)
     if entity and entity.spritePath == _thermalDisc.VENTING_BODY then return "VENTING" .. (voltage and ("  " .. voltage) or "") end
     if entity and entity.spritePath == _thermalDisc.BLOWN_BODY then return "BLOWN" end
     if entity and entity.spritePath == _fireDetector.FIRE_BODY then return "FIRE" end
+    if entity and entity.spritePath == _iceDetector.ICE_BODY then return "ICE" end
     if entity and entity.spritePath == _regulator.BODY then
         local set = _regulator.setPsi(entity)
         return set == 0 and "CLOSED" or voltage or string.format("SET %.0fPSI", set)
@@ -13783,7 +13811,7 @@ function _elementControlRows(canvasName, elementId)
     if entity and _cabin.isController(entity) then return _cabin.controlRows(canvas, entity) end
     if entity and _cabinTemp.isController(entity) then return _cabinTemp.controlRows(canvas, entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
-    if entity and _fireDetector.isDetector(entity) then return _fireDetector.controlRows(entity) end
+    if entity and (_fireDetector.isDetector(entity) or _iceDetector.isDetector(entity)) then return _fireDetector.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     local capacity = tonumber(entity.tankMaxCapacity)
     if not capacity or capacity <= 0 then return nil end
@@ -16210,10 +16238,11 @@ function demoAircraftCircuitsTest()
         local isFire = sys.systemType == "FIRE PROTECTION"
         local isCabin = sys.systemType == "PRESSURIZATION"
         local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
+        local hasIceDetector = _DEMO_CIRCUITS[sys.systemType].iceDetector ~= nil
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
-            or (hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- its cabin temp controller
+            or ((hasFan or hasIceDetector) and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- the third: a cabin temp controller or an ice detector
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
-           or #sys.wires ~= numElements - ((isFire or isCabin) and 1 or 0) then return -100 - i end
+           or #sys.wires ~= numElements - ((isFire or isCabin or hasIceDetector) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
@@ -16286,6 +16315,35 @@ function schematicAirOutletTest()
         if not e.fluidHidden then return -30 - i end
     end
     if convert("OXYGEN", 2).spritePath then return -40 end
+    return 1
+end
+
+-- An ice detector saved as a plain box becomes the 4 x 4 probe once, about the same
+-- center, and its button puts ice on it and clears it.
+function schematicIceDetectorTest()
+    local item = _demoCatalogItem("ICE AND RAIN PROTECTION", "ICE DETECTOR")
+    if not item or item.spritePath ~= _iceDetector.BODY or item.gridW ~= 4 or item.gridH ~= 4 then return -1 end
+    local canvasW, canvasH = _demoCanvasSize()
+    local w, h = 6 / canvasW, 4 / canvasH
+    local det = { id = "ICE DETECTOR_1", shapeType = "rect", x = 0.5, y = 0.5, w = w, h = h, properties = { { key = "ZONE", value = "WING" } } }
+    local sys = { systemType = "ICE AND RAIN PROTECTION", wires = {}, controls = {}, elements = { det } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if det.spritePath ~= _iceDetector.BODY or det.properties[1].value ~= "WING" then return -2 end
+    if math.abs(det.w - 8 / canvasW) > 1e-9 or math.abs(det.h - 2 * h) > 1e-9 then return -3 end
+    local requestSave = _requestSchematicSave
+    _requestSchematicSave = function() end
+    local rows = _fireDetector.controlRows(det)
+    local idle = rows[1].value .. rows[2].choices[1]
+    rows[2].onChange()
+    local iced = rows[1].value .. rows[2].choices[1]
+    local iceBody = det.spritePath
+    rows[2].onChange()
+    _requestSchematicSave = requestSave
+    if idle ~= "NORMALICE" or iced ~= "ICECLEAR" or iceBody ~= _iceDetector.ICE_BODY then return -4 end
+    if det.spritePath ~= _iceDetector.BODY then return -5 end
+    for _, path in ipairs({ _iceDetector.BODY, _iceDetector.ICE_BODY, _iceDetector.ICE_COLOR }) do
+        if not love.filesystem.getInfo(path) then return -6 end
+    end
     return 1
 end
 
@@ -18928,6 +18986,11 @@ gdsGui_unitTests_registerSuite("app", function()
 
     gdsGui_dev_testExecute {["id"]="schematicAirOutlet_ventArtAndFlow",
         ["funcName"]={"schematicAirOutletTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicIceDetector_convertsAndSensesIce",
+        ["funcName"]={"schematicIceDetectorTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
