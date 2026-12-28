@@ -3099,6 +3099,7 @@ end
 --   hasPipeWalls (optional) the body keeps the pipe-wall gray, its wheels lighter
 --   glowSprite (optional) drawn over the body in its own colors while running
 --   frames     (optional) sprites drawn likewise, in turn, at frameRate a second
+--   pulseDepth (optional) how much of the glowSprite each pulse takes away, slowly
 --   isSparking (optional) a control's glowSprite snaps and fades instead of pulsing,
 --              and holds steady while it isn't running
 --   isTinted   (optional) draws in its own resolved color instead of gray
@@ -7140,6 +7141,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
     if not spec or (isUnder and not (isRunning and spec.halo)) then return end
     local seconds = _pipes.rotorTime[e] or 0
     local pulse = 0.86 + 0.14 * math.sin(seconds * 5)
+    if spec.pulseDepth then pulse = 1 - spec.pulseDepth * (0.5 - 0.5 * math.cos(seconds * 4)) end
     if spec.isSparking then pulse = 1 - 0.8 * (seconds * 3 % 1) end
     love.graphics.push()
     love.graphics.translate(ex + ew / 2, ey + eh / 2)
@@ -13329,7 +13331,7 @@ function gdsGui_schematic_update(dt)
         elseif canvas.mode == "design" then
             for _, c in ipairs(canvas.controls) do
                 local spec = c.spritePaths and _pipes.rotors[c.spritePaths[c.detentIndex + 1] or ""]
-                if spec and spec.isSparking then _pipes.rotorTime[c] = nil end
+                if spec and (spec.isSparking or spec.pulseDepth) then _pipes.rotorTime[c] = nil end
             end
         end
         if canvas.page ~= activePageName then goto continue end

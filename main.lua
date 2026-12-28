@@ -1306,6 +1306,23 @@ gdsGui_schematic_setElementTrueColorSprite(_ignition.SPRITES[2], _ignition.LIT)
 gdsGui_schematic_setRotorSprite(_ignition.SPRITES[2],
     { isTinted = true, isSparking = true, stages = {}, glowSprite = _ignition.SPARK })
 
+-- PITOT HEAT (ICE AND RAIN PROTECTION): a pitot tube hanging from its mast, cut open to
+-- show the heating coil. ON turns the tube red, its glow pulsing in control mode.
+_pitotHeat = {
+    SPRITES = { "Sprites/control_pitotHeatOff.png", "Sprites/control_pitotHeatOn.png" },
+    HOT = "Sprites/control_pitotHeatOnHot.png",
+    GLOW = "Sprites/control_pitotHeatOnGlow.png",
+}
+gdsGui_schematic_setElementTrueColorSprite(_pitotHeat.SPRITES[2], _pitotHeat.HOT)
+gdsGui_schematic_setRotorSprite(_pitotHeat.SPRITES[2], { isTinted = true, glowSprite = _pitotHeat.GLOW, pulseDepth = 0.6 })
+
+-- What each system's OFF/ON controls that were plain knobs now wear, for
+-- _convertLegacySchematicSystem: all twice the size they were.
+_knobArt = {
+    ["POWERPLANT"] = { ["STARTER"] = _starter, ["IGNITION"] = _ignition },
+    ["ICE AND RAIN PROTECTION"] = { ["PITOT HEAT"] = _pitotHeat },
+}
+
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
 -- out high on the right (or the other way), its ports on grid lines at its 6 x 4
 -- size. Oil fills the tube while it reaches it.
@@ -2436,11 +2453,10 @@ local SCHEMATIC_CATALOG = {
           spritePath = _iceDetector.BODY, defaultProperties = {"ZONE"}, gridW = 4, gridH = 4 },
         -- Deliberately untagged, same reasoning ICE DETECTOR just above
         -- gives -- an electrically-heated pitot tube, not a bleed-air flow
-        -- node: current, not duct air, is what actually heats this one. No
-        -- spritePaths/terminals of its own, so it falls back to this
-        -- library's plain default control look, same as PRESSURIZATION's
-        -- own MODE SWITCH.
-        { label = "PITOT HEAT", abbrev = "IRPH", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- node: current, not duct air, is what actually heats this one, so
+        -- it has no terminals either.
+        { label = "PITOT HEAT", abbrev = "IRPH", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _pitotHeat.SPRITES, gridSize = 4 },
         -- Same electrically-heated, deliberately untagged treatment PITOT
         -- HEAT just above gives -- a heated windshield panel, not a
         -- bleed-air flow node.
@@ -2728,7 +2744,8 @@ _DEMO_CIRCUITS = {
     ["POWERPLANT"]              = { source = "OIL TANK", gate = "OIL SHUTOFF VALVE", inline = { "OIL FILTER", "OIL COOLER" }, sink = "ENGINE",
                                     switches = { "STARTER", "IGNITION" } },
     ["ICE AND RAIN PROTECTION"] = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "ANTI-ICE VALVE",
-                                    sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR", iceLight = "ICE WARNING LIGHT" },
+                                    sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR", iceLight = "ICE WARNING LIGHT",
+                                    switches = { "PITOT HEAT" } },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
                                     positions = { "OPEN", "CLOSED" }, supply = 20 },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
@@ -2738,7 +2755,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 41
+_DEMO_AIRCRAFT_REVISION = 42
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2987,9 +3004,14 @@ function _buildDemoCatalogSystem(catalogEntry)
             radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
         })
     end
-    -- Below the pipes, under the last thing before the sink.
+    -- Below the pipes, under the last thing before the sink, or in a row below an
+    -- ice detector and its light.
     for i, label in ipairs(circuit.switches or {}) do
-        addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
+        if circuit.iceDetector then
+            addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + sink.gridW / 2 + (i - 2) * 8, 18)
+        else
+            addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
+        end
     end
     -- A second source, below the ducts and joining them at the sink; the check valve
     -- before it keeps this air out of the pack. At the first's pressure, since sources
@@ -4428,14 +4450,14 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
-    -- Starters and ignitions saved while they were a plain knob, likewise.
+    -- The controls in _knobArt saved while they were a plain knob, likewise.
     for _, c in ipairs(sys.controls) do
-        local art = sys.systemType == "POWERPLANT" and not c.spritePaths
-            and ({ STARTER = _starter, IGNITION = _ignition })[tostring(c.id):match("^(.-)_%d+$") or ""]
+        local art = not c.spritePaths and _knobArt[sys.systemType or ""]
+        art = art and art[tostring(c.id):match("^(.-)_%d+$") or ""]
         if art then
             c.spritePaths = { art.SPRITES[1], art.SPRITES[2] }
             c.radiusScale = (c.radiusScale or 1) * 2
-            bump("updated starter(s) and ignition(s) to their artwork")
+            bump("updated control(s) to their artwork")
         end
     end
 
@@ -17025,21 +17047,23 @@ function schematicEngineTest()
     return 1
 end
 
--- A starter or ignition saved as a plain knob gets its artwork once, twice the size,
+-- A control in _knobArt saved as a plain knob gets its artwork once, twice the size,
 -- and the demo has one of each.
-function schematicEngineStartTest(label)
-    local art, index = _starter, 2
-    if label == "IGNITION" then art, index = _ignition, 3 end
-    local item = _demoCatalogItem("POWERPLANT", label)
+function schematicKnobArtTest(systemType, label)
+    local art = _knobArt[systemType][label]
+    local item = _demoCatalogItem(systemType, label)
     if not item or item.spritePaths ~= art.SPRITES or item.gridSize ~= 4 then return -1 end
     local starter = { id = label .. "_1", x = 0.5, y = 0.5, detentIndex = 1, radiusScale = 0.2 }
-    local sys = { systemType = "POWERPLANT", wires = {}, elements = {}, controls = { starter } }
+    local sys = { systemType = systemType, wires = {}, elements = {}, controls = { starter } }
     for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
     if not starter.spritePaths or starter.spritePaths[2] ~= art.SPRITES[2]
        or math.abs(starter.radiusScale - 0.4) > 1e-9 or starter.detentIndex ~= 1 then return -2 end
-    local demo = _buildDemoCatalogSystem({ system = "POWERPLANT" }).controls[index]
-    if not demo or demo.id ~= label .. "_1" or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
-    for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK }) do
+    local demo
+    for _, c in ipairs(_buildDemoCatalogSystem({ system = systemType }).controls) do
+        if c.id == label .. "_1" then demo = c end
+    end
+    if not demo or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
+    for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK, _pitotHeat.HOT, _pitotHeat.GLOW }) do
         if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
@@ -19057,14 +19081,19 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
+    gdsGui_dev_testExecute {["id"]="schematicPitotHeat_convertsToTube",
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"ICE AND RAIN PROTECTION", "PITOT HEAT"},
+        ["funcExpctOutput"]={1}}
+
     gdsGui_dev_testExecute {["id"]="schematicAntiIceOutlet_convertsAndFillsOnFlow",
         ["funcName"]={"schematicAntiIceOutletTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicStarter_convertsToMotor",
-        ["funcName"]={"schematicEngineStartTest"},
-        ["funcParameters"]={"STARTER"},
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"POWERPLANT", "STARTER"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicCabinTemp_followsSettingWithPackAir",
@@ -19078,8 +19107,8 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicIgnition_convertsToExciter",
-        ["funcName"]={"schematicEngineStartTest"},
-        ["funcParameters"]={"IGNITION"},
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"POWERPLANT", "IGNITION"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicOilCooler_convertsAndFillsOnFlow",

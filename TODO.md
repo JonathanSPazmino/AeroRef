@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 29 of 38, 9 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 30 of 38, 8 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT and AIR CONDITIONING are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -266,7 +266,10 @@ RAIN PROTECTION) is done: probe, detector box and light beam presented, user pic
 control-mode ICE/CLEAR button growing ice on it (`_iceDetector`), in the demo
 (`_DEMO_AIRCRAFT_REVISION` 40). ICE WARNING LIGHT (ICE AND RAIN PROTECTION) is done: ICE lettering, snowflake,
 and both presented, user picked the lettering, 4 x 4, amber on the fire light's plate; now an element lit by
-its linked ice detectors (`_iceLight`), in the demo (`_DEMO_AIRCRAFT_REVISION` 41):
+its linked ice detectors (`_iceLight`), in the demo (`_DEMO_AIRCRAFT_REVISION` 41). PITOT HEAT (ICE AND RAIN PROTECTION)
+is done: plain tube, tube with heating coil and tube with rising heat presented, user asked for the tube red
+when ON and picked the coil, 4 x 4 (`_pitotHeat`), in the demo (`_DEMO_AIRCRAFT_REVISION` 42). `_knobArt`
+converts saved plain knobs, for WINDSHIELD HEAT to join:
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -291,7 +294,7 @@ its linked ice detectors (`_iceLight`), in the demo (`_DEMO_AIRCRAFT_REVISION` 4
 - [x] OIL FILTER (POWERPLANT)
 - [x] PACK (AIR CONDITIONING)
 - [x] PASSENGER MASK (OXYGEN)
-- [ ] PITOT HEAT (ICE AND RAIN PROTECTION)
+- [x] PITOT HEAT (ICE AND RAIN PROTECTION)
 - [x] PRESSURE GAUGE (OXYGEN, FIRE PROTECTION)
 - [x] PRESSURE REGULATOR (OXYGEN)
 - [x] RECIRCULATION FAN (AIR CONDITIONING)
