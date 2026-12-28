@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 17 of 38, 21 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 18 of 38, 20 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION and FUEL are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -236,8 +236,11 @@ CABIN DUMP on the sheet holds it open over either (`_cabin`, main.lua). ENGINE (
 engine cut open and seen from above, now 13 x 8 and placed with its inlet up, a port on each side of its combustor. While fuel or oil reaches it in control mode the
 compressor stages turn, the burner cans glow red and the turbine stages turn four times as fast
 (`_engine`, main.lua; drawn by the library's `gdsGui_schematic_setRotorSprite`). Saved engines grow
-to the new size clear of their neighbors where there's room (`_engine.grow`), and
-`_DEMO_AIRCRAFT_REVISION` went 24 -> 29:
+to the new size clear of their neighbors where there's room (`_growSavedElement`), and
+`_DEMO_AIRCRAFT_REVISION` went 24 -> 29. OIL COOLER (POWERPLANT)
+is done: 3 concepts presented (serpentine radiator, round core, core in an air duct), user picked the
+serpentine, 6 x 4, its tube filling with oil (`_oilCooler`), and it sits in the demo's oil line
+(`_DEMO_AIRCRAFT_REVISION` 30):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -258,7 +261,7 @@ to the new size clear of their neighbors where there's room (`_engine.grow`), an
 - [ ] ICE WARNING LIGHT (ICE AND RAIN PROTECTION)
 - [ ] IGNITION (POWERPLANT)
 - [x] MODE SWITCH (PRESSURIZATION)
-- [ ] OIL COOLER (POWERPLANT)
+- [x] OIL COOLER (POWERPLANT)
 - [ ] OIL FILTER (POWERPLANT)
 - [ ] PACK (AIR CONDITIONING)
 - [x] PASSENGER MASK (OXYGEN)
