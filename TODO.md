@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 18 of 38, 20 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 19 of 38, 19 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION and FUEL are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -240,7 +240,9 @@ to the new size clear of their neighbors where there's room (`_growSavedElement`
 `_DEMO_AIRCRAFT_REVISION` went 24 -> 29. OIL COOLER (POWERPLANT)
 is done: 3 concepts presented (serpentine radiator, round core, core in an air duct), user picked the
 serpentine, 6 x 4, its tube filling with oil (`_oilCooler`), and it sits in the demo's oil line
-(`_DEMO_AIRCRAFT_REVISION` 30):
+(`_DEMO_AIRCRAFT_REVISION` 30). OIL FILTER (POWERPLANT) is done too: canister, in-line strainer and
+filter symbol presented, user picked the symbol, 4 x 4 (`_oilFilter`), ahead of the cooler in the demo
+(`_DEMO_AIRCRAFT_REVISION` 31):
 - [ ] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
@@ -262,7 +264,7 @@ serpentine, 6 x 4, its tube filling with oil (`_oilCooler`), and it sits in the 
 - [ ] IGNITION (POWERPLANT)
 - [x] MODE SWITCH (PRESSURIZATION)
 - [x] OIL COOLER (POWERPLANT)
-- [ ] OIL FILTER (POWERPLANT)
+- [x] OIL FILTER (POWERPLANT)
 - [ ] PACK (AIR CONDITIONING)
 - [x] PASSENGER MASK (OXYGEN)
 - [ ] PITOT HEAT (ICE AND RAIN PROTECTION)
