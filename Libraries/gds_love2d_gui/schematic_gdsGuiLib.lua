@@ -3199,6 +3199,16 @@ function gdsGui_schematic_setYokeSprite(bodySpritePath, spec)
     _pipes.yokes[bodySpritePath] = spec
 end
 
+-- Makes an element's body sprite a screen with a graph on it: y rising with the square of
+-- x, colored as far as a dot that marks where it is now. spec: { case =, x =, y =, w =,
+-- read = }: the sprite without its curve, tinted, that replaces the body; the curve's low
+-- end and width, as fractions of the box; and read(e), which returns the dot's place along
+-- it (0 to 1), its height at the far end (a fraction of the box) and its color.
+_pipes.graphs = {}
+function gdsGui_schematic_setGraphSprite(bodySpritePath, spec)
+    _pipes.graphs[bodySpritePath] = spec
+end
+
 -- Swaps the image an element draws (see addElement's spritePath) — for app
 -- state the artwork itself shows, e.g. a relay drawn open or closed.
 function gdsGui_schematic_setElementSprite(canvasName, elementId, spritePath)
@@ -7432,6 +7442,44 @@ function _pipes.drawYoke(yoke, e, ex, ey, ew, eh, r, g, b, a, isHalo)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- The curve of an element with a graph (see gdsGui_schematic_setGraphSprite).
+_pipes.GRAPH = { WIDTH = 30 / 1080, LIVE_WIDTH = 44 / 1080, DOT = 54 / 1080, GAP = 72 / 1080, STEPS = 72, SHADE = 0.4 }
+function _pipes.drawGraph(graph, e, ex, ey, ew, eh, a)
+    local look = _pipes.GRAPH
+    local reach, height, color = graph.read(e)
+    local function at(v) return (graph.x - 0.5 + v * graph.w) * ew, (graph.y - 0.5 - v * v * height) * eh end
+    local dotX, dotY = at(reach)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    -- Both parts stop short of the dot, leaving a gap round it.
+    local done, rest = {}, {}
+    for i = 0, look.STEPS do
+        local v = i / look.STEPS
+        local x, y = at(v)
+        if (x - dotX) ^ 2 + (y - dotY) ^ 2 >= (look.GAP * eh) ^ 2 then
+            local part = v < reach and done or rest
+            part[#part + 1], part[#part + 2] = x, y
+        end
+    end
+    local join = love.graphics.getLineJoin()
+    love.graphics.setLineJoin("bevel")
+    local function stroke(part, width, capAt)
+        if #part < 4 then return end
+        love.graphics.setLineWidth(width * eh)
+        love.graphics.line(part)
+        love.graphics.circle("fill", part[capAt], part[capAt + 1], width * eh / 2)
+    end
+    love.graphics.setColor(look.SHADE, look.SHADE, look.SHADE, a)
+    stroke(rest, look.WIDTH, #rest - 1)
+    love.graphics.setColor(color[1], color[2], color[3], a)
+    stroke(done, look.LIVE_WIDTH, 1)
+    love.graphics.circle("fill", dotX, dotY, look.DOT * eh)
+    love.graphics.setLineJoin(join)
+    love.graphics.setLineWidth(1)
+    love.graphics.pop()
+end
+
 -- A setRotorSprite spec's swing, in a box centered on the origin.
 function _pipes.drawSwing(swing, seconds, ew, eh, r, g, b, a)
     if _pipes.swingShader == nil then
@@ -8009,7 +8057,9 @@ local function _drawElement(canvas, e, signature)
             if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)
         elseif e.spritePath then
-            _drawElementSprite(e.spritePath, ex, ey, ew, eh, r, g, b, a, e.rotation)
+            local graph = _pipes.graphs[e.spritePath]
+            _drawElementSprite(graph and graph.case or e.spritePath, ex, ey, ew, eh, r, g, b, a, e.rotation)
+            if graph and not isHalo then _pipes.drawGraph(graph, e, ex, ey, ew, eh, a) end
             local colorPath = not isHalo and _pipes.trueColorSprites[e.spritePath]
             if colorPath then _drawElementSprite(colorPath, ex, ey, ew, eh, 1, 1, 1, a, e.rotation) end
             love.graphics.setColor(1, 1, 1, 1)

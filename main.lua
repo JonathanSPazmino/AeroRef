@@ -1414,6 +1414,46 @@ _stallWarning = {
 }
 gdsGui_schematic_setRotorSprite(_stallWarning.SPRITES[2], { isTinted = true, shake = _stallWarning.SHAKE })
 
+-- FEEL COMPUTER (FLIGHT CONTROLS): a computer whose screen graphs how heavy the column
+-- feels against airspeed, its dot at the airspeed set on its control-mode sheet
+-- (e.feelSpeed, in knots). Force goes up with the square of airspeed, and faster the
+-- higher its GAIN (e.feelGain). It only shows the feel: no column or surface moves by it.
+_feelComputer = {
+    BODY = "Sprites/element_feelComputer.png", CASE = "Sprites/element_feelComputerCase.png",
+    MAX_KNOTS = 350, DEFAULT_KNOTS = 250, GRID = 4, OLD_H = 3,
+    GAINS = { "LOW", "NORMAL", "HIGH" },
+    HEIGHTS = { LOW = 180 / 1080, NORMAL = 290 / 1080, HIGH = 380 / 1080 }, -- of the curve at MAX_KNOTS
+    -- Each from this far up the screen.
+    FEELS = { { from = 240 / 1080, name = "HEAVY", color = { 1, 0.5, 0.1 } }, { from = 90 / 1080, name = "MEDIUM", color = { 1, 0.85, 0.15 } },
+        { from = 0, name = "LIGHT", color = { 0.2, 0.85, 0.35 } } },
+}
+
+function _feelComputer.isComputer(e) return e.spritePath == _feelComputer.BODY end
+
+function _feelComputer.knots(e)
+    return math.max(0, math.min(_feelComputer.MAX_KNOTS, tonumber(e.feelSpeed) or _feelComputer.DEFAULT_KNOTS))
+end
+
+function _feelComputer.gain(e) return _feelComputer.HEIGHTS[e.feelGain or ""] and e.feelGain or "NORMAL" end
+
+-- What it feels like now: one of FEELS.
+function _feelComputer.feel(e)
+    local force = (_feelComputer.knots(e) / _feelComputer.MAX_KNOTS) ^ 2 * _feelComputer.HEIGHTS[_feelComputer.gain(e)]
+    for _, feel in ipairs(_feelComputer.FEELS) do
+        if force >= feel.from then return feel end
+    end
+end
+
+gdsGui_schematic_setGraphSprite(_feelComputer.BODY, { case = _feelComputer.CASE, x = 300 / 1080, y = 716 / 1080, w = 500 / 1080,
+    read = function(e)
+        return _feelComputer.knots(e) / _feelComputer.MAX_KNOTS, _feelComputer.HEIGHTS[_feelComputer.gain(e)], _feelComputer.feel(e).color
+    end })
+
+-- The placement grid's and PROPERTIES menu's row.
+function _feelComputer.row(e)
+    return { key = "feelGain", label = "GAIN", target = "field", choices = { unpack(_feelComputer.GAINS) }, value = _feelComputer.gain(e) }
+end
+
 -- CONTROL SURFACE (FLIGHT CONTROLS): a rectangle whose outline can be redrawn, as a fuel
 -- tank's. e.surfacePositions says how many positions it has, 2 or 4 (its POSITIONS row),
 -- and e.surfacePosition which it's in, from 0, UP; e.travel is how far that is, which the
@@ -2939,10 +2979,9 @@ local SCHEMATIC_CATALOG = {
         -- CONTROLLER gives one system over (nothing current/fluid/force
         -- passes THROUGH a feel computer the way it does through a column,
         -- cable, or servo; it only shapes how much force the pilot
-        -- feels back). defaultProperties = {"GAIN"} is the same free-text
-        -- row CONTROLLER's own CABIN ALT/RATE are.
+        -- feels back). Its GAIN and airspeed: see _feelComputer.
         { label = "FEEL COMPUTER", abbrev = "FCFC", kind = "element", shapeType = "rect",
-          defaultProperties = {"GAIN"}, gridW = 4, gridH = 3 },
+          spritePath = _feelComputer.BODY, gridW = _feelComputer.GRID, gridH = _feelComputer.GRID },
         -- Deliberately untagged, same reasoning FIRE WARNING LIGHT's own
         -- comment gives one system over -- an indicator/stick-shaker, not a
         -- connected/disconnected flow state.
@@ -3174,7 +3213,7 @@ _DEMO_CIRCUITS = {
                                     inline = { "BELLCRANK" }, link = "OPPOSITE", -- a pair of ailerons
                                     -- on the jet background's left and right elevators and its rudder, in its 1080 x 1080 drawing
                                     servo = "AUTOPILOT SERVO", servoSpots = { { 475, 1033 }, { 605, 1033 }, { 540, 985 } },
-                                    switches = { "STALL WARNING" }, trim = "TRIM ACTUATOR" }, -- the trim wired to a surface of its own
+                                    switches = { "STALL WARNING" }, feel = "FEEL COMPUTER", trim = "TRIM ACTUATOR" }, -- the trim wired to a surface of its own
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
                                     fan = "RECIRCULATION FAN", tempController = "CABIN TEMP CONTROLLER",
                                     sink = "AIR OUTLET", supply = 45 },
@@ -3182,7 +3221,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 49
+_DEMO_AIRCRAFT_REVISION = 50
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3465,6 +3504,10 @@ function _buildDemoCatalogSystem(catalogEntry)
         local c = sys.controls[#sys.controls]
         c.x, c.y = spot[1] / 1080, 0.5 + (spot[2] / 1080 - 0.5) * canvasW / canvasH
         c.voltage, c.poweredColor = src.voltage, copyList(src.poweredColor)
+    end
+    if circuit.feel then -- unwired, above the column
+        local item = _demoCatalogItem(systemType, circuit.feel)
+        addElement(item, -(gateHalf + GAP + source.gridW / 2)).y = toY(-12 - item.gridH / 2)
     end
     if circuit.trim then -- under the column, its surface under the elevator
         local item, y = _demoCatalogItem(systemType, circuit.trim), 15
@@ -4690,6 +4733,23 @@ function _convertLegacySchematicSystem(sys, report)
                 if degrees or value == "" then table.remove(e.properties, i) end -- anything else stays as it was
             end
             bump("updated cabin temp controller(s) to their artwork")
+        end
+        -- Feel computers likewise, a unit taller now. A GAIN typed in as a property is now
+        -- its choice; any other text there is kept as a note.
+        if sys.systemType == "FLIGHT CONTROLS" and not e.spritePath and tostring(e.id):find("^FEEL COMPUTER_%d+$") then
+            e.spritePath = _feelComputer.BODY
+            for i = #(e.properties or {}), 1, -1 do
+                if tostring(e.properties[i].key):upper() == "GAIN" then
+                    local value = tostring(e.properties[i].value or ""):upper():match("^%s*(.-)%s*$")
+                    if _feelComputer.HEIGHTS[value] then e.feelGain = value end
+                    if value == "" or _feelComputer.HEIGHTS[value] then table.remove(e.properties, i)
+                    else e.properties[i].key = "GAIN NOTE" end
+                end
+            end
+            if e.x and e.y and e.w and e.h then
+                _growSavedElement(sys, e, _feelComputer.GRID, _feelComputer.OLD_H, _feelComputer.GRID, _feelComputer.GRID)
+            end
+            bump("updated feel computer(s) to their artwork")
         end
         -- In-line elements saved before they had artwork, told apart the same way: a
         -- plain box or, since placing one took it for a manifold, a set of split pipes,
@@ -7681,6 +7741,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.surfacePositions, el.surfacePosition, el.travel = e.surfacePositions, e.surfacePosition, e.travel
             el.hingeSide, el.surfaceRole = e.hingeSide, e.surfaceRole
             el.yokePitch, el.yokeRoll = e.yokePitch, e.yokeRoll
+            el.feelSpeed, el.feelGain = e.feelSpeed, e.feelGain
             el.linkedDetectors = _deepCopyTable(e.linkedDetectors)
             el.relayLogic = _deepCopyTable(e.relayLogic)
         end
@@ -11596,6 +11657,23 @@ function _surface.isPending(pending)
         and pending.shapeType == "rect" and not pending.spritePath
 end
 
+-- A feel computer's control-mode pop-up: the airspeed, and what that feels like.
+function _feelComputer.controlRows(e)
+    local speedRow = { key = "elementControlFeelSpeed", label = "AIRSPEED", target = "derived", numeric = true,
+        value = string.format("%.0f", _feelComputer.knots(e)),
+        slider = { min = 0, max = _feelComputer.MAX_KNOTS, unit = "KT", format = "%.0f" } }
+    local feelRow = { key = "elementControlFeel", label = "COLUMN FEEL", target = "derived", value = _feelComputer.feel(e).name }
+    local gainRow = { key = "elementControlFeelGain", label = "GAIN", target = "derived", value = _feelComputer.gain(e) }
+    speedRow.onChange = function()
+        e.feelSpeed = math.floor((tonumber(speedRow.value) or _feelComputer.knots(e)) + 0.5)
+        e.feelSpeed = _feelComputer.knots(e)
+        speedRow.value = string.format("%.0f", e.feelSpeed)
+        feelRow.value = _feelComputer.feel(e).name
+        _requestSchematicSave()
+    end
+    return { speedRow, feelRow, gainRow }
+end
+
 -- A control surface's control-mode pop-up: where it is, and a button for each position.
 function _surface.controlRows(e)
     local stateRow = { key = "elementControlSurface", label = "POSITION", target = "derived", value = (_surface.text(e):gsub("\n", " ")) }
@@ -14266,6 +14344,9 @@ function schematicElementStatusText(canvasName, elementId)
     if entity and _cabinTemp.isController(entity) then
         return canvas.mode == "control" and string.format("CABIN %.0f°F", _cabinTemp.now(entity)) or nil
     end
+    if entity and _feelComputer.isComputer(entity) then
+        return canvas.mode == "control" and string.format("%.0fKT %s", _feelComputer.knots(entity), _feelComputer.feel(entity).name) or nil
+    end
     return voltage
 end
 
@@ -14424,6 +14505,7 @@ function _elementControlRows(canvasName, elementId)
     if entity and entity.spritePath == _fireBottle.BODY then return _fireBottle.controlRows(canvas, entity) end
     if entity and _cabin.isController(entity) then return _cabin.controlRows(canvas, entity) end
     if entity and _cabinTemp.isController(entity) then return _cabinTemp.controlRows(canvas, entity) end
+    if entity and _feelComputer.isComputer(entity) then return _feelComputer.controlRows(entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
     if entity and _surface.isSurface(entity) then return _surface.controlRows(entity) end
     if entity and _column.isColumn(entity) then
@@ -14498,6 +14580,7 @@ function schematicElementPlacementExtraRows(canvasName, componentType, pending)
         local original = canvas and pending.mirrorOfId and _findSourceEntity(canvas, pending.mirrorOfId)
         for _, r in ipairs(_surface.rows(original, original ~= nil)) do table.insert(rows, r) end
     end
+    if pending and _feelComputer.isComputer(pending) then table.insert(rows, _feelComputer.row(pending)) end
     if pending and _bellcrank.linkOf(pending) then table.insert(rows, _bellcrank.row(pending)) end
     if pending and _windshieldHeat.panes(pending) then table.insert(rows, _windshieldHeat.row(pending)) end
     return rows
@@ -14603,6 +14686,7 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
     if _surface.isSurface(entity) then
         for _, r in ipairs(_surface.rows(entity)) do table.insert(rows, r) end
     end
+    if _feelComputer.isComputer(entity) then table.insert(rows, _feelComputer.row(entity)) end
     if _bellcrank.linkOf(entity) then table.insert(rows, _bellcrank.row(entity)) end
     if _windshieldHeat.panes(entity) then table.insert(rows, _windshieldHeat.row(entity)) end
     if _fireLight.linkKind(entity) then
@@ -16309,6 +16393,42 @@ function schematicTrimActuatorTest()
     return result
 end
 
+-- The feel gets heavier with airspeed and with GAIN, its slider stays in range, and a saved
+-- plain box gets its artwork, height and GAIN once, keeping any other text it had there.
+function schematicFeelComputerTest()
+    local e = { spritePath = _feelComputer.BODY }
+    local function feel(knots, gain)
+        e.feelSpeed, e.feelGain = knots, gain
+        return _feelComputer.feel(e).name
+    end
+    if feel() ~= "MEDIUM" or _feelComputer.gain(e) ~= "NORMAL" or _feelComputer.knots(e) ~= 250 then return -1 end
+    if feel(0) ~= "LIGHT" or feel(70) ~= "LIGHT" or feel(350) ~= "HEAVY" then return -2 end
+    if feel(350, "LOW") ~= "MEDIUM" or feel(300, "NORMAL") ~= "MEDIUM" or feel(300, "HIGH") ~= "HEAVY" then return -3 end
+    local rows = _feelComputer.controlRows(e)
+    rows[1].value = "900"
+    rows[1].onChange()
+    if e.feelSpeed ~= 350 or rows[1].value ~= "350" then return -4 end
+    rows[1].value = "20.4"
+    rows[1].onChange()
+    if e.feelSpeed ~= 20 or rows[2].value ~= "LIGHT" or rows[3].value ~= "HIGH" then return -5 end
+    local function convert(value)
+        local old = { id = "FEEL COMPUTER_1", shapeType = "rect", x = 0.4, y = 0.4, w = 0.04, h = 0.03,
+            properties = { { key = "GAIN", value = value }, { key = "NOTE", value = "keep" } } }
+        for _ = 1, 2 do
+            _convertLegacySchematicSystem({ systemType = "FLIGHT CONTROLS", wires = {}, controls = {}, elements = { old } }, function() end)
+        end
+        if old.spritePath ~= _feelComputer.BODY or math.abs(old.h - 0.04) > 1e-9 or math.abs(old.w - 0.04) > 1e-9 then return "size" end
+        return tostring(old.feelGain) .. " " .. #old.properties .. " " .. old.properties[1].key
+    end
+    if convert("high ") ~= "HIGH 1 NOTE" or convert("") ~= "nil 1 NOTE" or convert("1.2") ~= "nil 2 GAIN NOTE" then return -6 end
+    local item = _demoCatalogItem("FLIGHT CONTROLS", "FEEL COMPUTER")
+    if not item or item.spritePath ~= _feelComputer.BODY or item.gridH ~= 4 then return -7 end
+    for _, path in ipairs({ _feelComputer.BODY, _feelComputer.CASE }) do
+        if not love.filesystem.getInfo(path) then return -8 end
+    end
+    return 1
+end
+
 -- FLIGHT CONTROLS' kinds of line: ADD CONNECTOR asks which, the line drawn next is
 -- that one, its menu changes it and undo puts it back; one with none is a cable. Elsewhere
 -- nothing asks.
@@ -17199,14 +17319,15 @@ function demoAircraftCircuitsTest()
         local isCabin = sys.systemType == "PRESSURIZATION"
         local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
         local hasIceDetector = _DEMO_CIRCUITS[sys.systemType].iceDetector ~= nil
-        local trim = _DEMO_CIRCUITS[sys.systemType].trim
+        local trim, feel = _DEMO_CIRCUITS[sys.systemType].trim, _DEMO_CIRCUITS[sys.systemType].feel
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
             or (hasIceDetector and 4 or hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- plus a cabin temp controller, or an ice detector and its light
             + (_DEMO_CIRCUITS[sys.systemType].link and 2 or 0) -- a bellcrank's second surface, and an elevator
             + (trim and 1 or 0) -- the trim actuator's own surface
+            + (feel and 1 or 0)
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
                + #(_DEMO_CIRCUITS[sys.systemType].servoSpots or {}) + (trim and 1 or 0)
-           or #sys.wires ~= numElements - (hasIceDetector and 2 or (isFire or isCabin) and 1 or 0) then return -100 - i end
+           or #sys.wires ~= numElements - (hasIceDetector and 2 or (isFire or isCabin or feel) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
             for _, list in ipairs({ sys.elements, sys.controls }) do
@@ -20090,6 +20211,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicStallWarning_convertsToStickShaker",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"FLIGHT CONTROLS", "STALL WARNING"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicFeelComputer_heavierWithAirspeed",
+        ["funcName"]={"schematicFeelComputerTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicTrimActuator_nutTakesItsWiresColor",
