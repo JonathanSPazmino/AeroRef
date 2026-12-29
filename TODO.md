@@ -503,6 +503,21 @@ its dot at the AIRSPEED set in control mode and its curve steeper with GAIN, now
 - [x] Fix the `schematicPump_everyPumpHasPorts` unit test: it no longer expects an exact number of pumps
 - [x] Fix the `schematicGallery_holdThenDragRearrangesAndPersists` unit test: its plain tap was opening the
       paywall, which took the page away before the hold-and-drag
+- [x] Control-mode side dock buttons: nine aircraft-wide controls below GEAR, on the full screen page too (`_dock`,
+      main.lua). A button nothing in the open system responds to is hidden; GEAR always shows. Each setting is
+      shared by all of an aircraft's systems (`aircraft.flight`), except COLUMN, whose position each system keeps
+      1. [x] GEAR: up or down, drives the ground switch (was already there)
+      2. [x] FLAPS: UP, 1, 2, FULL; moves every 4-position CONTROL SURFACE that force reaches
+      3. [x] COLUMN: four arrows for pitch and roll; moves every CONTROL COLUMN and what follows it
+      4. [x] TRIM: a slider; the TRIM ACTUATORs run until their nuts get there
+      5. [x] AUTOPILOT: ON or OFF; engages the AUTOPILOT SERVOs
+      6. [x] ENGINES: RUN or OFF; engines, bleed air sources, generators, and hydraulic and oil pumps, each of which
+         can be set not to depend on them (ENGINE DRIVEN in PROPERTIES)
+      7. [x] AIRSPEED: a slider; FEEL COMPUTER, and STALL WARNING from 40 up to 110 KT
+      8. [x] ALTITUDE: a slider; the cabin can't go above it, and its sheet says who needs oxygen
+      9. [x] ICE: ON or OFF; icing for every ICE DETECTOR
+      10. [x] FIRE: starts or clears a fire at the FIRE DETECTORs
+- [ ] Demo aircraft: add flaps to FLIGHT CONTROLS, which has none, so its dock doesn't show FLAPS (not yet approved)
 
 ## 5. Compliance & store readiness
 - [ ] Remove the TESTING (DEV ONLY) settings before release, including `_devDemoEditUnlocked` and its saved

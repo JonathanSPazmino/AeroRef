@@ -697,7 +697,8 @@ _MODE_SWITCH_SPRITE_PATHS = { "Sprites/control_modeSwitchAuto.png", "Sprites/con
 -- which can't be tapped; at MANUAL they stay where it left them, and the
 -- controller's sheet has a slider for them instead. The CABIN DUMP button (e.cabinDump)
 -- overrides both: every valve is held open and the cabin climbs to its limit at DUMP_RATE, air or
--- no air, until it's stopped. Rates are in real time. Design mode leaves the valves
+-- no air, until it's stopped. The dock's ALTITUDE (canvas.airplaneAlt), once set, is as high as
+-- the cabin can go. Rates are in real time. Design mode leaves the valves
 -- free, so any combination can still be taught.
 _cabin = { DEFAULT_MAX_ALT = 10000, DEFAULT_MAX_RATE = 2000, DEFAULT_SET_ALT = 8000, DEFAULT_SET_RATE = 500,
     MIN_RATE = 100, STEP = 100, DUMP_RATE = 10000,
@@ -813,18 +814,20 @@ function _cabin.step(canvas, dt)
     if not isRunning then return false, false end
     local alt, maxAlt, maxRate, balance = _cabin.alt(e), _cabin.maxAlt(e), _cabin.maxRate(e), _cabin.BALANCE
     local target, rate = alt, 0
+    local ceiling = canvas.airplaneAlt and math.min(maxAlt, canvas.airplaneAlt) or maxAlt -- no cabin is above its airplane
     if #valves == 0 then -- nothing to work it with
     elseif isDumping then
-        target, rate, percent = maxAlt, math.max(_cabin.DUMP_RATE, maxRate), 100
+        target, rate, percent = ceiling, math.max(_cabin.DUMP_RATE, maxRate), 100
     elseif isAuto then
-        if hasAir then target, rate = _cabin.setAlt(e), _cabin.setRate(e) end
+        if hasAir then target, rate = math.min(_cabin.setAlt(e), ceiling), _cabin.setRate(e) end
         local way = target > alt and 1 or target < alt and -1 or 0
         percent = hasAir and balance + way * rate / maxRate * (way > 0 and 100 - balance or balance) or 0
     else
         local lean = percent / 100
         if hasAir then lean = (percent - balance) / (percent > balance and 100 - balance or balance) end
-        target, rate = lean > 0 and maxAlt or lean < 0 and 0 or alt, math.abs(lean) * maxRate
+        target, rate = lean > 0 and ceiling or lean < 0 and 0 or alt, math.abs(lean) * maxRate
     end
+    if alt > ceiling then target, rate = ceiling, _cabin.DUMP_RATE end -- it came down past the cabin: air rushes in
     canvas._cabinTrend = target > alt and 1 or target < alt and -1 or 0
     for _, c in ipairs(valves) do
         if isDumping or isAuto then
@@ -1173,11 +1176,11 @@ function _relief.settle(elements, graph, sourceStates, gateStates, limits, volta
     return held
 end
 
--- A shut relief valve takes no liquid: for model/fluid.lua, which would drain
--- into any "sink".
+-- A shut relief valve takes no liquid, nor does an engine that's stopped: for
+-- model/fluid.lua, which would drain into any "sink".
 function _relief.sealShut(elements, graph)
     for _, e in ipairs(elements) do
-        if e.spritePath == _relief.BODY and graph.nodes[e.id] then graph.nodes[e.id].role = "gate" end
+        if (e.spritePath == _relief.BODY or e.isStopped and e.spritePath == _engine.BODY) and graph.nodes[e.id] then graph.nodes[e.id].role = "gate" end
     end
 end
 
@@ -1526,7 +1529,10 @@ end
 -- attribution: {node id -> set of the sources reaching it}.
 function _surface.sense(canvas, attribution)
     for _, e in ipairs(canvas.elements) do
-        if _surface.isSurface(e) then e.surfaceHasForce = (attribution[e.id] and next(attribution[e.id])) ~= nil end
+        if _surface.isSurface(e) then
+            e.surfaceHasForce = (attribution[e.id] and next(attribution[e.id])) ~= nil
+            _dock.moveFlap(e)
+        end
     end
 end
 
@@ -3683,9 +3689,8 @@ local _SCHEMATIC_DOCK_TOOLS = {
 }
 -- Same column, same toggle, shown instead of _SCHEMATIC_DOCK_TOOLS while in
 -- control mode (the two sets are mode-exclusive, never shown together —
--- see schematicDockTogglePressed). Only GEAR today (schematicGearCtlBtn,
--- replacing its old fixed CT slot above the canvas); add future control-mode
--- tools here and they'll pick up open/closed dock behavior for free.
+-- see schematicDockTogglePressed). Just GEAR, always there; the rest come and
+-- go with what's on the canvas, see _dock.
 local _SCHEMATIC_CONTROL_DOCK_TOOLS = {
     gear = "schematicGearCtlBtn",
 }
@@ -3693,13 +3698,12 @@ local _SCHEMATIC_CONTROL_DOCK_TOOLS = {
 -- the scrollable "wheel" below (_schematicDockLayoutApply) to know each
 -- button's slot index — _SCHEMATIC_DOCK_TOOLS/_SCHEMATIC_CONTROL_DOCK_TOOLS
 -- above are keyed by role instead of ordered, so they can't drive layout
--- math on their own. Global, not local: main.lua is at Lua's 200-local
--- ceiling.
+-- math on their own. Control mode's is _dock.order. Global, not local:
+-- main.lua is at Lua's 200-local ceiling.
 _SCHEMATIC_DOCK_ORDER_DESIGN = {
     "schematicAddBtn", "schematicPaintBtn", "schematicAnnunciatorBtn",
     "schematicGearBtn", "schematicAiBtn", "schematicBackGroundBtn",
 }
-_SCHEMATIC_DOCK_ORDER_CONTROL = { "schematicGearCtlBtn" }
 -- COMBINATION PREV/NEXT's own fixed width (see their create calls near
 -- schCombBtnYFrac below) — shared with _aiPanelRect, which insets its own
 -- width by exactly this much on each side so the AI panel fits between the
@@ -3812,14 +3816,14 @@ end
 -- slot that falls outside it as hidden through the normal
 -- _schematicDockSetToolHidden chokepoint (hiddenByMode false — an
 -- active-mode member is never hidden for mode reasons). Cheap enough (at
--- most 6 buttons) to call unconditionally every frame (see love.update) as
+-- most 10 buttons) to call unconditionally every frame (see love.update) as
 -- well as on every drag move, so resize/mode-change/scroll all self-correct
 -- without needing their own separate call sites.
 function _schematicDockLayoutApply()
     local toggle, windowTop, windowH = _schematicDockWindow()
     if not toggle then return end
     local designing = gdsGui_schematic_getMode("mainCanvas") == "design"
-    local order = designing and _SCHEMATIC_DOCK_ORDER_DESIGN or _SCHEMATIC_DOCK_ORDER_CONTROL
+    local order = designing and _SCHEMATIC_DOCK_ORDER_DESIGN or _dock.order
     local pitch     = _schematicDockPitchFrac * globApp.safeScreenArea.h
     local btnH      = toggle.myheight
     local contentH  = (#order - 1) * pitch + btnH
@@ -5417,16 +5421,17 @@ end
 -- A "source" element (e.g. BATTERY) has no detent of its own, so it's
 -- simply on whenever it's present; a "source" control (e.g. GENERATOR) is
 -- on only in its active position. A store that's run dry (see _fluidTick) stops
--- once the last of its fluid has left its pipes too.
+-- once the last of its fluid has left its pipes too. One the engines turn is off with
+-- them (isStopped, see _dock.markStopped).
 local function _currentSourceStates(canvas, componentTypes)
     local states = {}
     for _, e in ipairs(canvas.elements) do
         if componentTypes[e.id] == "source" then
-            states[e.id] = e.fillPercent ~= 0 or (canvas._fluidStillFeeding and canvas._fluidStillFeeding[e.id]) or false
+            states[e.id] = not e.isStopped and (e.fillPercent ~= 0 or (canvas._fluidStillFeeding and canvas._fluidStillFeeding[e.id]) or false)
         end
     end
     for _, c in ipairs(canvas.controls) do
-        if componentTypes[c.id] == "source" then states[c.id] = _isActivePosition(c) end
+        if componentTypes[c.id] == "source" then states[c.id] = _isActivePosition(c) and not c.isStopped end
     end
     return states
 end
@@ -6006,9 +6011,10 @@ local function _solveCurrentSchematic()
     local canvas = _findSchematicCanvas()
     if not canvas then return nil end
     canvas._sourceLimits = nil
+    local medium = _currentMedium()
+    _dock.markStopped(canvas, medium.name)
     local componentTypes = _buildComponentTypeMap(canvas)
     if next(componentTypes) == nil then return nil end
-    local medium = _currentMedium()
 
     local graph = ModelGraph.buildGraph(canvas.elements, canvas.controls, canvas.wires, componentTypes, _nodePositionsForGraph(canvas))
 
@@ -6050,7 +6056,7 @@ local function _solveCurrentSchematic()
     -- Relays (BUS TIE) join gateStates as already decided: as this
     -- combination's own snapshot paints them, else per their learned logic.
     local signature = gdsGui_schematic_computeSignature(canvas.name)
-    gateStates = _relays.addStates(canvas, graph, gateStates, sourceStates, _relays.deducedBySignature[signature])
+    gateStates = _relays.addStates(canvas, graph, gateStates, sourceStates, not canvas.ignoresSnapshots and _relays.deducedBySignature[signature] or nil)
     local pressureLimits = _relief.settle(canvas.elements, graph, sourceStates, gateStates,
         _regulator.apply(canvas.elements, graph),
         function(id) local source = _findSourceEntity(canvas, id); return source and _fireBottle.psi(source) end)
@@ -7508,6 +7514,396 @@ function schematicGearBtnPressed(newState)
     if canvas then _relays.applyGlobalGear(canvas) end
 end
 
+-- CONTROL-MODE DOCK: a button for each thing about the whole airplane, below GEAR, on both
+-- the SystemSchematic and SchematicFullScreen pages. One nothing on the canvas answers to is
+-- hidden. Each looks the way the canvas is, so a detector set by hand lights its button too.
+-- What was last set with one is kept in aircraft.flight and reaches the aircraft's other
+-- systems as each is opened (_dock.adopt): sys.flightSeen says which it already has, so
+-- something changed by hand since stays as it is.
+-- isPanel: it opens a sheet, or COLUMN's arrows, and is lit while that's up.
+_dock = {
+    TOOLS = {
+        { key = "flaps", art = "schematicFlaps" }, { key = "column", art = "schematicColumn", isPanel = true },
+        { key = "trim", art = "schematicTrim", isPanel = true }, { key = "autopilot", art = "schematicAutopilot" },
+        { key = "engines", art = "schematicEngines" }, { key = "airspeed", art = "schematicAirspeed", isPanel = true },
+        { key = "altitude", art = "schematicAltitude", isPanel = true }, { key = "ice", art = "schematicIce" },
+        { key = "fire", art = "schematicFire" },
+    },
+    FLAP_ART = { "Sprites/button_schematicFlaps1_pressed.png", "Sprites/button_schematicFlaps2_pressed.png", "Sprites/button_schematicFlaps_pressed.png" },
+    STALL_KNOTS = 110, TAXI_KNOTS = 40, -- STALL WARNING shakes below the first, but not parked or taxiing
+    MAX_ALT = 45000, DEFAULT_ALT = 35000, ALT_STEP = 500, -- feet
+    CREW_OXYGEN_ALT = 10000, ALL_OXYGEN_ALT = 14000, -- cabin feet above which masks are needed
+    TRIM_MAX = 10, TRIM_SECONDS = 8, -- units each way from neutral; all the way from one to the other
+    fullScroll = 0, order = {}, fullOrder = {},
+}
+for _, tool in ipairs(_dock.TOOLS) do
+    tool.button, tool.fullButton = tool.art .. "Btn", tool.art .. "FullScreenBtn"
+    tool.callback = tool.art .. "BtnPressed"
+    _G[tool.callback] = function(newState) _dock.pressed(tool, newState == globApp.BUTTON_STATES.PRESSED) end
+end
+
+function _dock.flight()
+    local aircraft = _findCurrentAircraft()
+    return aircraft and aircraft.flight or {}
+end
+
+-- Whether an engine turns it: bleed air, generators, and hydraulic and oil pumps, unless
+-- its PROPERTIES menu says otherwise (an APU's bleed air, an electric pump).
+function _dock.canBeEngineDriven(item, mediumName)
+    if item.componentType ~= "source" then return false end
+    return item.spritePath == _bleedSource.BODY or item.overlaySpritePath == _GENERATOR_OVERLAY_SPRITE_PATH
+        or item.overlaySpritePath == _FLUID_PUMP_OVERLAY_SPRITE_PATH and (mediumName == "HYDRAULIC" or mediumName == "POWERPLANT")
+end
+
+function _dock.isEngineDriven(item, mediumName)
+    return item.engineDriven ~= "OFF" and _dock.canBeEngineDriven(item, mediumName)
+end
+
+function _dock.engineRow(item)
+    return { key = "engineDriven", label = "ENGINE DRIVEN", target = "field", choices = { "ON", "OFF" }, value = item.engineDriven or "ON" }
+end
+
+function _dock.isServo(c) return c.spritePaths ~= nil and c.spritePaths[1] == _autopilotServo.SPRITES[1] end
+function _dock.isTrim(c) return c.spritePaths ~= nil and c.spritePaths[1] == _trimActuator.SPRITES[1] end
+function _dock.isStall(c) return c.spritePaths ~= nil and c.spritePaths[1] == _stallWarning.SPRITES[1] end
+function _dock.isFlap(e) return _surface.isSurface(e) and #_surface.names(e) == 4 end
+function _dock.isOn(c) return c.detentIndex == c.numDetents - 1 end
+
+function _dock.isMask(e)
+    for _, body in pairs(_oxygenMask.BODY) do
+        if e.spritePath == body then return true end
+    end
+    return false
+end
+
+-- {tool key -> the first thing on the canvas that answers to it}, with iceOn and fireOn too.
+function _dock.scan(canvas, mediumName)
+    local has = {}
+    for _, e in ipairs(canvas.elements) do
+        local key
+        if _dock.isFlap(e) then key = "flaps"
+        elseif _column.isColumn(e) then key = "column"
+        elseif _feelComputer.isComputer(e) then key = "airspeed"
+        elseif _cabin.isController(e) or _dock.isMask(e) then key = "altitude"
+        elseif e.spritePath == _engine.BODY or _dock.isEngineDriven(e, mediumName) then key = "engines"
+        elseif _iceDetector.isDetector(e) then key = "ice"
+            has.iceOn = has.iceOn or e.spritePath == _iceDetector.ICE_BODY
+        elseif _fireDetector.isDetector(e) then key = "fire"
+            has.fireOn = has.fireOn or e.spritePath == _fireDetector.FIRE_BODY
+        end
+        if key then has[key] = has[key] or e end
+    end
+    for _, c in ipairs(canvas.controls) do
+        local key
+        if _dock.isServo(c) then key = "autopilot"
+        elseif _dock.isTrim(c) then key = "trim"
+        elseif _dock.isStall(c) then key = "airspeed"
+        elseif _dock.isEngineDriven(c, mediumName) then key = "engines" end
+        if key then has[key] = has[key] or c end
+    end
+    return has
+end
+
+function _dock.flapPosition(e) return e.flapsTo or e.surfacePosition or 0 end
+
+function _dock.isLit(canvas, tool, has)
+    if tool.key == "flaps" then return _dock.flapPosition(has.flaps) > 0 end
+    if tool.key == "autopilot" then return _dock.isOn(has.autopilot) end
+    if tool.key == "engines" then return not canvas.enginesOff end
+    if tool.key == "ice" then return has.iceOn == true end
+    if tool.key == "fire" then return has.fireOn == true end
+    if tool.key == "column" then return canvas.nudge ~= nil and canvas.nudge.isDock == true end
+    return canvas.menu ~= nil and canvas.menu.dockTool == tool.key
+end
+
+function _dock.setOn(c, isOn) c.detentIndex = isOn and c.numDetents - 1 or 0 end
+
+-- Puts everything on the canvas that answers to a tool where value says. The caller solves.
+function _dock.apply(canvas, key, value)
+    if key == "engines" then canvas.enginesOff = value == "OFF" or nil end
+    if key == "altitude" then canvas.airplaneAlt = value end
+    for _, e in ipairs(canvas.elements) do
+        if key == "flaps" and _dock.isFlap(e) then e.flapsTo = value -- see _dock.moveFlap
+        elseif key == "airspeed" and _feelComputer.isComputer(e) then e.feelSpeed = value
+        elseif key == "ice" and _iceDetector.isDetector(e) then e.spritePath = value and _iceDetector.ICE_BODY or _iceDetector.BODY
+        elseif key == "fire" and _fireDetector.isDetector(e) then e.spritePath = value and _fireDetector.FIRE_BODY or _fireDetector.BODY
+        end
+    end
+    for _, c in ipairs(canvas.controls) do
+        if key == "autopilot" and _dock.isServo(c) then _dock.setOn(c, value)
+        elseif key == "airspeed" and _dock.isStall(c) then _dock.setOn(c, _dock.isStalling(value))
+        elseif key == "trim" and _dock.isTrim(c) then
+            c.trimTo = (value + _dock.TRIM_MAX) / (2 * _dock.TRIM_MAX)
+            c.slideTravel = c.slideTravel or 0
+            c.trimMoving = math.abs(c.trimTo - c.slideTravel) > 1e-9 and "START" or c.trimMoving
+        end
+    end
+    if key == "ice" or key == "fire" then _fireLight.update(canvas) end
+end
+
+function _dock.isStalling(knots) return knots >= _dock.TAXI_KNOTS and knots < _dock.STALL_KNOTS end
+
+-- A flap goes where the lever was put once force reaches it, called with every solve.
+function _dock.moveFlap(e)
+    if not e.flapsTo or not e.surfaceHasForce or e.movedBy then return end
+    _surface.setPosition(e, e.flapsTo)
+    e.flapsTo = nil
+    _bellcrank.follow(e)
+end
+
+-- Marks what's stopped with the engines OFF, in control mode only: design mode always shows
+-- them running. A snapshot was painted with them running too, so it's passed over meanwhile.
+function _dock.markStopped(canvas, mediumName)
+    local isOff = canvas.enginesOff and canvas.mode == "control"
+    canvas.ignoresSnapshots = nil
+    for _, items in ipairs({ canvas.elements, canvas.controls }) do
+        for _, item in ipairs(items) do
+            item.isStopped = isOff and (item.spritePath == _engine.BODY or _dock.isEngineDriven(item, mediumName)) or nil
+            canvas.ignoresSnapshots = canvas.ignoresSnapshots or item.isStopped
+        end
+    end
+end
+
+-- Runs each trim motor until its nut is where TRIM was set. Returns whether one switched on
+-- or off, and whether one is done. One switched by hand goes back to working by hand.
+function _dock.stepTrim(canvas, dt)
+    local hasSwitched, isDone = false, false
+    for _, c in ipairs(canvas.controls) do
+        if c.trimMoving then
+            local was = _dock.isOn(c)
+            if canvas.mode ~= "control" then
+                c.slideTravel = c.trimTo
+            elseif c.trimMoving == "RUN" and not was then
+                c.trimTo = c.slideTravel -- switched off by hand on its way
+            end
+            local left = c.trimTo - c.slideTravel
+            local step = math.min(math.abs(left), dt / _dock.TRIM_SECONDS)
+            c.slideTravel = c.slideTravel + (left < 0 and -step or step)
+            local isThere = math.abs(c.trimTo - c.slideTravel) < 1e-9
+            c.trimMoving = not isThere and "RUN" or nil
+            _dock.setOn(c, not isThere)
+            hasSwitched, isDone = hasSwitched or was ~= _dock.isOn(c), isDone or isThere
+        elseif c.slideTravel and _dock.isOn(c) then
+            c.slideTravel, c.trimTo = nil, nil
+        end
+    end
+    return hasSwitched, isDone
+end
+
+-- The cabin's altitude: the PRESSURIZATION system's, if the aircraft has one with a
+-- CONTROLLER, else the airplane's own. The second value is whether there's such a system.
+function _dock.cabinAlt(canvas, aircraft)
+    local airplaneAlt = canvas.airplaneAlt or _dock.DEFAULT_ALT
+    local controller = _cabin.controller(canvas)
+    for _, sys in ipairs(not controller and aircraft and aircraft.systems or {}) do
+        if sys.systemType == "PRESSURIZATION" and not controller then controller = _cabin.controller({ elements = sys.elements or {} }) end
+    end
+    if not controller then return airplaneAlt, false end
+    return math.min(airplaneAlt, _cabin.alt(controller)), true
+end
+
+function _dock.oxygenText(cabinAlt)
+    return cabinAlt >= _dock.ALL_OXYGEN_ALT and "EVERYONE" or cabinAlt >= _dock.CREW_OXYGEN_ALT and "CREW ONLY" or "NOT NEEDED"
+end
+
+function _dock.trimText(units)
+    return units > 0 and "NOSE UP" or units < 0 and "NOSE DOWN" or "NEUTRAL"
+end
+
+-- The rows of a tool's sheet. set(value) is called with each new value of its slider.
+function _dock.rows(canvas, key, set)
+    local flight = _dock.flight()
+    if key == "trim" then
+        local units = flight.trim or 0
+        local wayRow = { key = "dockTrimWay", label = "SET TO", target = "derived", value = _dock.trimText(units) }
+        local row = { key = "dockTrim", label = "TRIM", target = "derived", numeric = true, value = tostring(units),
+            slider = { min = -_dock.TRIM_MAX, max = _dock.TRIM_MAX, unit = "UNITS", format = "%+.0f" } }
+        row.onChange = function()
+            local new = tonumber(row.value) or 0
+            wayRow.value = _dock.trimText(new)
+            set(new)
+        end
+        return { row, wayRow }
+    end
+    if key == "airspeed" then
+        local computer, stall
+        for _, e in ipairs(canvas.elements) do if _feelComputer.isComputer(e) then computer = computer or e end end
+        for _, c in ipairs(canvas.controls) do if _dock.isStall(c) then stall = stall or c end end
+        local knots = computer and _feelComputer.knots(computer) or flight.airspeed or _feelComputer.DEFAULT_KNOTS
+        local row = { key = "dockAirspeed", label = "AIRSPEED", target = "derived", numeric = true, value = string.format("%.0f", knots),
+            slider = { min = 0, max = _feelComputer.MAX_KNOTS, unit = "KT", format = "%.0f" } }
+        local feelRow = { key = "dockFeel", label = "COLUMN FEEL", target = "derived", value = "" }
+        local stallRow = { key = "dockStall", label = "STALL WARNING", target = "derived", value = "" }
+        local function show()
+            if computer then feelRow.value = _feelComputer.feel(computer).name end
+            if stall then stallRow.value = _dock.isOn(stall) and "ON" or "OFF" end
+        end
+        row.onChange = function()
+            set(tonumber(row.value) or knots)
+            show()
+        end
+        show()
+        local rows = { row }
+        if computer then table.insert(rows, feelRow) end
+        if stall then table.insert(rows, stallRow) end
+        return rows
+    end
+    local row = { key = "dockAltitude", label = "AIRPLANE", target = "derived", numeric = true,
+        value = string.format("%.0f", canvas.airplaneAlt or _dock.DEFAULT_ALT),
+        slider = { min = 0, max = _dock.MAX_ALT, unit = "FT", format = "%.0f" } }
+    local cabinRow = { key = "dockCabin", label = "CABIN", target = "derived", value = "" }
+    local oxygenRow = { key = "dockOxygen", label = "OXYGEN MASKS", target = "derived", value = "" }
+    local function show()
+        local cabinAlt, isPressurized = _dock.cabinAlt(canvas, _findCurrentAircraft())
+        cabinRow.value = string.format("%.0f FT%s", cabinAlt, isPressurized and "" or ", UNPRESSURIZED")
+        oxygenRow.value = _dock.oxygenText(cabinAlt)
+    end
+    _cabin.refreshRows = show -- the cabin goes on moving while the sheet is up
+    row.onChange = function()
+        local alt = math.floor((tonumber(row.value) or 0) / _dock.ALT_STEP + 0.5) * _dock.ALT_STEP
+        row.value = string.format("%.0f", alt)
+        set(alt)
+        show()
+    end
+    show()
+    return { row, cabinRow, oxygenRow }
+end
+
+-- Sets a tool for the whole aircraft, from the open system.
+function _dock.set(canvas, key, value)
+    local aircraft, sys = _findCurrentAircraft(), schematicStore.currentSystemId and _findSystem(schematicStore.currentSystemId)
+    if aircraft then
+        aircraft.flight = aircraft.flight or {}
+        aircraft.flight[key] = value
+    end
+    if sys then
+        sys.flightSeen = sys.flightSeen or {}
+        sys.flightSeen[key] = value
+    end
+    _dock.apply(canvas, key, value)
+    _applySolvedColorsToCurrentCombination()
+    _requestSchematicSave()
+end
+
+-- Brings a system just loaded into the canvas up to date with the aircraft. The caller solves.
+function _dock.adopt(canvas, aircraft, sys)
+    local flight = aircraft and aircraft.flight or {}
+    canvas.enginesOff, canvas.airplaneAlt, canvas.nudge = flight.engines == "OFF" or nil, flight.altitude, nil
+    sys.flightSeen = sys.flightSeen or {}
+    for key, value in pairs(flight) do
+        if sys.flightSeen[key] ~= value then
+            _dock.apply(canvas, key, value)
+            sys.flightSeen[key] = value
+        end
+    end
+end
+
+-- Four arrows around the first column, which move every column together.
+function _dock.openColumn(canvas, column)
+    gdsGui_schematic_openElementControlRows(canvas.name, column.id)
+    if not canvas.nudge then return end
+    canvas.nudge.isDock = true
+    canvas.nudge.press = function(dx, dy)
+        _dock.pressColumns(canvas, dx, dy)
+        _applySolvedColorsToCurrentCombination()
+        _requestSchematicSave()
+    end
+end
+
+function _dock.pressColumns(canvas, dx, dy)
+    local before = {}
+    for _, e in ipairs(canvas.elements) do
+        if _column.isColumn(e) then table.insert(before, { e = e, pitch = e.yokePitch, roll = e.yokeRoll }) end
+    end
+    for _, was in ipairs(before) do -- a copilot's may have gone along with the pilot's already
+        if was.e.yokePitch == was.pitch and was.e.yokeRoll == was.roll then _column.press(canvas, was.e, dx, dy) end
+    end
+end
+
+function _dock.pressed(tool, isPressed)
+    local canvas = _findSchematicCanvas()
+    if not canvas or canvas.mode ~= "control" then return end
+    local item = _dock.scan(canvas, _currentMedium().name)[tool.key]
+    if not item then return end
+    local key = tool.key
+    if tool.isPanel and not isPressed then
+        canvas.nudge = nil
+    elseif key == "column" then
+        _dock.openColumn(canvas, item)
+    elseif tool.isPanel then
+        gdsGui_schematic_openControlSheet(canvas.name, key:upper(), _dock.rows(canvas, key, function(value) _dock.set(canvas, key, value) end))
+        canvas.menu.dockTool = key
+    elseif key == "flaps" then
+        _dock.set(canvas, key, (_dock.flapPosition(item) + 1) % 4)
+    elseif key == "engines" then
+        _dock.set(canvas, key, isPressed and "RUN" or "OFF")
+    else
+        _dock.set(canvas, key, isPressed)
+    end
+end
+
+function _dock.showState(tool, isLit, flapPosition)
+    local wanted = isLit and globApp.BUTTON_STATES.PRESSED or globApp.BUTTON_STATES.RELEASED
+    for _, name in ipairs({ tool.button, tool.fullButton }) do
+        local button = _findButtonByName(name)
+        if button and button.state ~= wanted then gdsGui_button_setState(name, isLit and "pushed" or "released") end
+        if button and flapPosition and flapPosition > 0 and button.flapPosition ~= flapPosition then
+            button.flapPosition = flapPosition
+            gdsGui_button_setImages(name, _dock.FLAP_ART[flapPosition])
+        end
+    end
+end
+
+-- Every frame: which tools there are, in order, how each looks, and the trim motors.
+function _dock.update(dt)
+    local canvas, pageName = _findSchematicCanvas(), gdsGui_page_currentName()
+    if not canvas or (pageName ~= "SystemSchematic" and pageName ~= "SchematicFullScreen") then return end
+    local hasSwitched, isDone = _dock.stepTrim(canvas, math.min(dt, 0.25))
+    if hasSwitched then _applySolvedColorsToCurrentCombination() end
+    if hasSwitched or isDone then _requestSchematicSave() end
+    _dock.order, _dock.fullOrder = { "schematicGearCtlBtn" }, { "schematicGearFullScreenBtn" }
+    local has = canvas.mode == "control" and _dock.scan(canvas, _currentMedium().name) or {}
+    for _, tool in ipairs(_dock.TOOLS) do
+        if has[tool.key] then
+            table.insert(_dock.order, tool.button)
+            table.insert(_dock.fullOrder, tool.fullButton)
+            _dock.showState(tool, _dock.isLit(canvas, tool, has), tool.key == "flaps" and _dock.flapPosition(has.flaps) or nil)
+        else
+            _schematicDockSetToolHidden(tool.button, true)
+            gdsGui_button_setHidden(tool.fullButton, true)
+        end
+    end
+    if pageName == "SchematicFullScreen" then _dock.layoutFullScreen() end
+end
+
+-- The full-screen page's column: RETURN stays put, and what's below it scrolls if it's too tall.
+function _dock.layoutFullScreen()
+    local toggle, returnBtn = _findButtonByName("schematicFullScreenDockToggle"), _findButtonByName("schematicFullScreenReturnBtn")
+    if not toggle or not returnBtn then return end
+    local size, gap = toggle.myheight, returnBtn.myy - toggle.myMaxy
+    local top = returnBtn.myMaxy + gap
+    local room = globApp.safeScreenArea.y + globApp.safeScreenArea.h - gap - top
+    local content = #_dock.fullOrder * (size + gap) - gap
+    _dock.fullScroll = math.max(0, math.min(content - room, _dock.fullScroll))
+    for i, name in ipairs(_dock.fullOrder) do
+        local button = _findButtonByName(name)
+        if button then
+            local y = top + (i - 1) * (size + gap) - _dock.fullScroll
+            button.myy = math.floor(y)
+            button.myMaxy = button.myy + button.myheight
+            gdsGui_button_setHidden(name, not _schematicFullScreenDockOpen or y < top - 0.5 or y + size > top + room + 0.5)
+        end
+    end
+    local scrolls = _schematicFullScreenDockOpen and content > room
+    gdsGui_button_setScrollDockRect("schematicFullScreenToolDock", "SchematicFullScreen",
+        scrolls and { x = toggle.myx, y = top, w = toggle.mywidth, h = room } or nil, "schematicFullScreenDockScrolled")
+end
+
+function schematicFullScreenDockScrolled(deltaY)
+    _dock.fullScroll = _dock.fullScroll - deltaY
+    _dock.layoutFullScreen()
+end
+
 function schematicAiBtnPressed(newState)
     _aiPanelOpen = (newState == globApp.BUTTON_STATES.PRESSED)
     _aiPanelScrollY = 0 -- fresh scroll position each time the panel is (re)opened
@@ -7724,6 +8120,7 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.voltage = e.voltage
             el.voltageType = e.voltageType
             el.groundDependent = e.groundDependent
+            el.engineDriven = e.engineDriven
             el.poweredColor = _deepCopyTable(e.poweredColor)
             el.shapePoints = _deepCopyTable(e.shapePoints)
             el.pipeRoutes = _deepCopyTable(e.pipeRoutes)
@@ -7761,6 +8158,8 @@ local function _openSystemIntoCanvas(systemId, mode)
             ctrl.relayOf = c.relayOf
             ctrl.linkedLights = _deepCopyTable(c.linkedLights)
             ctrl.openPercent = c.openPercent
+            ctrl.engineDriven = c.engineDriven
+            ctrl.slideTravel, ctrl.trimTo, ctrl.trimMoving = c.slideTravel, c.trimTo, c.trimMoving
         end
     end
     for _, w in ipairs(sys.wires or {}) do
@@ -7793,6 +8192,7 @@ local function _openSystemIntoCanvas(systemId, mode)
     if canvas then
         _relays.syncGearControl(canvas)
         _relays.applyGlobalGear(canvas)
+        _dock.adopt(canvas, _findCurrentAircraft(), sys)
     end
     _applySolvedColorsToCurrentCombination()
     _recomputeDeducedGateStates()
@@ -10968,11 +11368,10 @@ function love.load()
         "schematicGearBtnPressed", globApp.BUTTON_STATES.RELEASED, true, nil
     )
     -- GEAR (control mode): same dock column as the design tools above
-    -- (_SCHEMATIC_CONTROL_DOCK_TOOLS), top slot — it's the only control-mode
-    -- tool today, so it sits right under the toggle exactly like ADD does in
-    -- design mode. Used to live in its own fixed CT slot; moved into the
+    -- (_SCHEMATIC_CONTROL_DOCK_TOOLS), top slot, right under the toggle
+    -- exactly like ADD does in design mode. Used to live in its own fixed CT slot; moved into the
     -- dock so it collapses/expands with schematicDockToggle like everything
-    -- else, and so future control-mode tools have somewhere to stack below it.
+    -- else, with the rest of the control-mode tools (_dock) below it.
     gdsGui_button_create("schematicGearCtlBtn", "SystemSchematic", "toggle",
         "Sprites/button_schematicGear_pressed.png",
         "Sprites/button_schematicGear_released.png",
@@ -10980,6 +11379,15 @@ function love.load()
         0.97, schCanvasYFrac + schDockPitchFrac, "RT", 36, 36,
         "schematicGearBtnPressed", globApp.BUTTON_STATES.RELEASED, true, nil
     )
+    -- The rest of the control-mode dock, on both pages. _dock.update shows and places them.
+    for _, tool in ipairs(_dock.TOOLS) do
+        for _, spot in ipairs({ { tool.button, "SystemSchematic", 0.97 }, { tool.fullButton, "SchematicFullScreen", 0.95 } }) do
+            gdsGui_button_create(spot[1], spot[2], "toggle", "Sprites/button_" .. tool.art .. "_pressed.png",
+                "Sprites/button_" .. tool.art .. "_released.png", "Sprites/button_" .. tool.art .. "_deactivated.png",
+                spot[3], schCanvasYFrac + schDockPitchFrac, "RT", 36, 36, tool.callback, globApp.BUTTON_STATES.RELEASED, true, nil)
+            gdsGui_button_setHidden(spot[1], true)
+        end
+    end
     _relays.refreshGearButtons()
     -- AI: docked directly below GEAR, same floating-chrome
     -- convention and sticky "toggle" type (stays open across any number of
@@ -11143,6 +11551,7 @@ function love.load()
     -- element already draws with (see _selection.beginLift in
     -- schematic_gdsGuiLib.lua) instead of looking pasted flat onto it.
     for _, name in pairs(_SCHEMATIC_DOCK_TOOLS) do gdsGui_button_setFloatingShadow(name, true) end
+    for _, tool in ipairs(_dock.TOOLS) do gdsGui_button_setFloatingShadow(tool.button, true) end
     gdsGui_button_setFloatingShadow("schematicDockToggle", true)
     gdsGui_button_setFloatingShadow("schematicModeToggle", true)
     gdsGui_button_setFloatingShadow("schematicFullScreenToggle", true)
@@ -11430,7 +11839,7 @@ function _fluidFlowInputs(canvas, componentTypes)
     for _, c in ipairs(canvas.controls) do
         if componentTypes[c.id] == "source" then
             pressures[c.id] = c.voltage
-            if not _isActivePosition(c) then offSources[c.id] = true end
+            if not _isActivePosition(c) or c.isStopped then offSources[c.id] = true end
         end
     end
     return conducting, stores, offSources, pressures
@@ -11689,6 +12098,7 @@ function _surface.controlRows(e)
                 return false
             end
             _surface.setPosition(e, i - 1)
+            e.flapsTo = nil
             _bellcrank.follow(e)
             _requestSchematicSave()
         end }
@@ -12051,10 +12461,11 @@ function love.update(dt)
     gdsGui_update(dt)
     _syncAiPanelInputBlock()
     -- Dock wheel: re-clamps/repositions every tool against the live canvas
-    -- height every frame (cheap — at most 6 buttons) so a resize or a mode
+    -- height every frame (cheap — at most 10 buttons) so a resize or a mode
     -- switch self-corrects without its own call site, same convention as
     -- _syncAiPanelInputBlock just above. _syncSchematicDockScrollRect also
     -- keeps the drag-catching rect itself in sync.
+    _dock.update(dt)
     if gdsGui_page_currentName() == "SystemSchematic" then
         _schematicDockLayoutApply()
         _syncSchematicDockScrollRect()
@@ -13774,6 +14185,8 @@ function _onSchematicModeChanged(canvasName, mode)
     local designing = (mode == "design")
     _applySchematicModeButtons(designing)
     if not designing then _aiPanelOpen = false end
+    local canvas = _findSchematicCanvas()
+    if canvas and canvas.enginesOff then _applySolvedColorsToCurrentCombination() end -- they run in design mode
 end
 
 -- Control-mode "full screen": re-homes the live mainCanvas object onto its
@@ -14675,6 +15088,7 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
             choices = names, swatchColors = swatches,
             value = gdsGui_schematic_colorPaletteNameForColor(currentColor) or "" })
     end
+    if _dock.canBeEngineDriven(entity, _currentMedium().name) then table.insert(rows, _dock.engineRow(entity)) end
     if _holdsFluid(canvas, entity) then
         for _, r in ipairs(_tankRows(entity)) do table.insert(rows, r) end
     end
@@ -16426,6 +16840,91 @@ function schematicFeelComputerTest()
     for _, path in ipairs({ _feelComputer.BODY, _feelComputer.CASE }) do
         if not love.filesystem.getInfo(path) then return -8 end
     end
+    return 1
+end
+
+-- The control-mode dock: only what's on the canvas gets a button, and each moves all of its
+-- kind; engines stopped by hand or by type; a system catches up with its aircraft once.
+function schematicDockToolsTest()
+    local function control(id, sprites) return { id = id, spritePaths = sprites, numDetents = 2, detentIndex = 0, positions = { "OFF", "ON" }, componentType = "source" } end
+    local flap = { id = "f", surfacePositions = 4, surfacePosition = 0, travel = 0 }
+    local ice1, ice2 = { id = "i1", spritePath = _iceDetector.BODY }, { id = "i2", spritePath = _iceDetector.ICE_BODY }
+    local fire, light = { id = "d", spritePath = _fireDetector.BODY }, { id = "l", spritePath = _fireLight.BODY }
+    local feel = { id = "c", spritePath = _feelComputer.BODY }
+    local bleed, apu = { id = "b", spritePath = _bleedSource.BODY, componentType = "source" }, { id = "a", spritePath = _bleedSource.BODY, componentType = "source", engineDriven = "OFF" }
+    local engine = { id = "e", spritePath = _engine.BODY, componentType = "sink" }
+    local servo, trim, stall = control("s", _autopilotServo.SPRITES), control("t", _trimActuator.SPRITES), control("w", _stallWarning.SPRITES)
+    local pump = control("p", _FLUID_PUMP_SPRITE_PATHS)
+    pump.overlaySpritePath = _FLUID_PUMP_OVERLAY_SPRITE_PATH
+    local canvas = { mode = "control", elements = { flap, ice1, ice2, fire, light, feel, bleed, apu, engine }, controls = { servo, trim, stall, pump } }
+
+    if next(_dock.scan({ elements = {}, controls = {} }, "FUEL")) then return -1 end
+    local has = _dock.scan(canvas, "HYDRAULIC")
+    if has.flaps ~= flap or has.trim ~= trim or has.column or has.altitude or not has.iceOn or has.fireOn or has.engines ~= bleed then return -2 end
+    if _dock.scan({ elements = {}, controls = { pump } }, "FUEL").engines or not _dock.scan({ elements = {}, controls = { pump } }, "HYDRAULIC").engines then return -3 end
+
+    -- Flaps wait for force, and a tap on the flap itself is the last word.
+    _dock.apply(canvas, "flaps", 2)
+    _surface.sense(canvas, {})
+    if flap.surfacePosition ~= 0 or _dock.flapPosition(flap) ~= 2 then return -4 end
+    _surface.sense(canvas, { f = { b = true } })
+    if flap.surfacePosition ~= 2 or flap.flapsTo then return -5 end
+
+    _dock.apply(canvas, "ice", false)
+    _dock.apply(canvas, "fire", true)
+    if ice2.spritePath ~= _iceDetector.BODY or light.spritePath ~= _fireLight.ON_BODY or not _dock.scan(canvas, "").fireOn then return -6 end
+    for _, case in ipairs({ { 90, 1 }, { 110, 0 }, { 20, 0 }, { 40, 1 } }) do
+        _dock.apply(canvas, "airspeed", case[1])
+        if feel.feelSpeed ~= case[1] or stall.detentIndex ~= case[2] then return -7 end
+    end
+    _dock.apply(canvas, "autopilot", true)
+    if servo.detentIndex ~= 1 then return -8 end
+
+    -- The trim motor is ON only while its nut is on its way.
+    _dock.apply(canvas, "trim", 0)
+    local hasSwitched, isDone = _dock.stepTrim(canvas, 1)
+    if not hasSwitched or isDone or trim.detentIndex ~= 1 then return -9 end
+    for _ = 1, 10 do _dock.stepTrim(canvas, 1) end
+    if trim.detentIndex ~= 0 or math.abs(trim.slideTravel - 0.5) > 1e-6 or trim.trimMoving then return -10 end
+    trim.detentIndex = 1
+    _dock.stepTrim(canvas, 1)
+    if trim.slideTravel or trim.detentIndex ~= 1 then return -11 end
+
+    -- Engines OFF stop what they turn, in control mode only.
+    pump.detentIndex = 1
+    _dock.apply(canvas, "engines", "OFF")
+    _dock.markStopped(canvas, "HYDRAULIC")
+    local states = _currentSourceStates(canvas, { b = "source", a = "source", p = "source" })
+    if states.b or not states.a or states.p or not engine.isStopped or not canvas.ignoresSnapshots then return -12 end
+    canvas.mode = "design"
+    _dock.markStopped(canvas, "HYDRAULIC")
+    if bleed.isStopped or canvas.ignoresSnapshots then return -13 end
+    canvas.mode = "control"
+
+    -- A system takes what its aircraft was set to once, then keeps what's changed by hand.
+    local aircraft, sys = { flight = { ice = true, engines = "RUN", altitude = 5000 } }, {}
+    _dock.adopt(canvas, aircraft, sys)
+    if ice1.spritePath ~= _iceDetector.ICE_BODY or canvas.enginesOff or canvas.airplaneAlt ~= 5000 then return -14 end
+    ice1.spritePath = _iceDetector.BODY
+    _dock.adopt(canvas, aircraft, sys)
+    if ice1.spritePath ~= _iceDetector.BODY then return -15 end
+
+    -- No cabin is above its airplane; with no pressurization it's just as high.
+    local controller = { id = "k", spritePath = _CONTROLLER_SPRITE_PATH, cabinAlt = 7500 }
+    local valve = { id = "OUTFLOW VALVE_1", componentType = "gate", numDetents = 2, detentIndex = 0 }
+    local cabin = { mode = "control", airplaneAlt = 5000, elements = { controller }, controls = { valve } }
+    for _ = 1, 100 do _cabin.step(cabin, 0.25) end
+    if controller.cabinAlt ~= 5000 then return -16 end
+    cabin.airplaneAlt = 40000
+    if _dock.cabinAlt(cabin) ~= 5000 or _dock.cabinAlt({ airplaneAlt = 40000, elements = {}, controls = {} }) ~= 40000 then return -17 end
+    if _dock.oxygenText(8000) ~= "NOT NEEDED" or _dock.oxygenText(12000) ~= "CREW ONLY" or _dock.oxygenText(40000) ~= "EVERYONE" then return -18 end
+
+    for _, tool in ipairs(_dock.TOOLS) do
+        for _, state in ipairs({ "pressed", "released", "deactivated" }) do
+            if not love.filesystem.getInfo("Sprites/button_" .. tool.art .. "_" .. state .. ".png") then return -19 end
+        end
+    end
+    for _, path in ipairs(_dock.FLAP_ART) do if not love.filesystem.getInfo(path) then return -20 end end
     return 1
 end
 
@@ -20211,6 +20710,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicStallWarning_convertsToStickShaker",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"FLIGHT CONTROLS", "STALL WARNING"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicDock_toolsWorkTheirKind",
+        ["funcName"]={"schematicDockToolsTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicFeelComputer_heavierWithAirspeed",

@@ -3266,7 +3266,7 @@ end
 
 -- Makes a body sprite a machine seen from the side of its shaft, its bladed
 -- stages turning about that shaft while it runs: in control mode, with the
--- app's entity.fluidHidden false. It draws gray whatever its medium's color. A
+-- app's entity.fluidHidden false and entity.isStopped not set. It draws gray whatever its medium's color. A
 -- control's position sprite can be one too, running while the control is on. spec:
 --   stages     { { x =, w =, r =, blades =, sprite =, rps = }, ... }: center, width
 --              and tip radius as fractions of the box, blade count, one blade's
@@ -3294,7 +3294,8 @@ end
 --              full height of its art and repeating every pitch, seen from top to bottom but
 --              for gap either side of the nut; nut, white, drawn at mid-height, goes between
 --              from and to in the color of the wire on the control (see _pipes.wireColorAt);
---              seconds is one trip there and back
+--              seconds is one trip there and back. With the app's control.slideTravel set, 0
+--              to 1, the nut is there instead, whether it's running or not, gray if it's off
 --   shake      (optional) a control's column shaken by a spinning weight as it runs, and
 --              still, leaning right, while it doesn't; these parts replace the body sprite
 --              likewise: { base =, column =, weight =, waves = { inner, outer }, x =, y =,
@@ -3314,6 +3315,7 @@ end
 
 function _pipes.isRotorRunning(canvas, e)
     return canvas.mode == "control" and _pipes.rotors[e.spritePath or ""] ~= nil and e.fluidHidden == false
+        and not e.isStopped
 end
 
 -- The same for a control: on, like overlaySpritePath's spin, is its last position.
@@ -6502,6 +6504,17 @@ function gdsGui_schematic_internal_onElementControlRowsClosed(canvasName)
     end
 end
 
+-- Opens the same sheet for something that isn't on the canvas: rows as above.
+function gdsGui_schematic_openControlSheet(canvasName, title, rows)
+    local canvas = _findCanvas(canvasName)
+    if not canvas then return end
+    canvas.nudge = nil
+    local options = {}
+    for i, row in ipairs(rows) do options[i] = row.choices and row.choices[1] or row.label end
+    gdsGui_schematic_openMenu(canvasName, title, options)
+    canvas.menu.sheetRows, canvas.menu.anchorButtonName = rows, nil
+end
+
 -- Registers the string-named callback gdsGui_schematic_openElementControlRows
 -- consults (resolved via _G, same convention as every other button/menu
 -- callback here) to ask the app for a control-mode element's own quick-
@@ -6795,6 +6808,8 @@ end
 -- default lets an unpainted-but-solvable combination show something better
 -- than flat gray. See gdsGui_schematic_isColorPredicted to tell which case
 -- actually fired, e.g. to badge a guess visually.
+-- canvas.ignoresSnapshots, set by the app, skips the snapshot tier: something no
+-- control's position says has changed what's flowing.
 function gdsGui_schematic_resolveColor(canvasName, targetKind, targetId, cachedSignature)
     local canvas = _findCanvas(canvasName)
     if not canvas then return _DEFAULT_COLOR[1], _DEFAULT_COLOR[2], _DEFAULT_COLOR[3], _DEFAULT_COLOR[4] end
@@ -6807,7 +6822,7 @@ function gdsGui_schematic_resolveColor(canvasName, targetKind, targetId, cachedS
     end
 
     local signature = cachedSignature or gdsGui_schematic_computeSignature(canvasName)
-    local snap = canvas.snapshots[signature]
+    local snap = not canvas.ignoresSnapshots and canvas.snapshots[signature]
     if snap then
         local bucket = _snapshotBucket(snap, targetKind)
         local c = bucket and bucket[targetId]
@@ -6835,7 +6850,7 @@ function gdsGui_schematic_isColorPredicted(canvasName, targetKind, targetId, cac
     local target = _findByKind(canvas, targetKind, targetId)
     if not target or not target.predictedColor or target.pendingColor then return false end
     local signature = cachedSignature or gdsGui_schematic_computeSignature(canvasName)
-    local snap = canvas.snapshots[signature]
+    local snap = not canvas.ignoresSnapshots and canvas.snapshots[signature]
     if snap then
         local bucket = _snapshotBucket(snap, targetKind)
         if bucket and bucket[targetId] then return false end
@@ -6908,7 +6923,7 @@ function gdsGui_schematic_resolveColorSequence(canvasName, targetKind, targetId,
     local target = _findByKind(canvas, targetKind, targetId)
     if not target or not target.predictedColorSequence or target.pendingColor then return nil end
     local signature = cachedSignature or gdsGui_schematic_computeSignature(canvasName)
-    local snap = canvas.snapshots[signature]
+    local snap = not canvas.ignoresSnapshots and canvas.snapshots[signature]
     if snap then
         local bucket = _snapshotBucket(snap, targetKind)
         if bucket and bucket[targetId] then return nil end
@@ -7523,9 +7538,11 @@ function _pipes.drawSwing(swing, seconds, ew, eh, r, g, b, a)
 end
 
 -- A setRotorSprite spec's slide, in a box centered on the origin. nutColor: { r, g, b }.
-function _pipes.drawSlide(slide, seconds, ew, eh, r, g, b, a, nutColor)
+-- travel: where the nut is, 0 to 1, or nil for up and down with seconds.
+function _pipes.drawSlide(slide, seconds, ew, eh, r, g, b, a, nutColor, travel)
     _drawElementSprite(slide.body, -ew / 2, -eh / 2, ew, eh, r, g, b, a)
     local nutY = (slide.from + slide.to) / 2 + (slide.to - slide.from) / 2 * math.sin(seconds * 2 * math.pi / slide.seconds)
+    if travel then nutY = slide.from + (slide.to - slide.from) * travel end
     local screw = _loadElementSprite(slide.screw)
     local iw, ih = screw:getDimensions()
     local phase = nutY % slide.pitch -- a turning thread moves along with its nut
@@ -7597,7 +7614,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
             g, b = r, r
         end
         if spec.swing then _pipes.drawSwing(spec.swing, seconds, ew, eh, r, g, b, a) end
-        if spec.slide then _pipes.drawSlide(spec.slide, seconds, ew, eh, r, g, b, a, nutColor or { 1, 1, 1 }) end
+        if spec.slide then _pipes.drawSlide(spec.slide, seconds, ew, eh, r, g, b, a, nutColor or { 1, 1, 1 }, e.slideTravel) end
         if spec.shake then _pipes.drawShake(spec.shake, seconds, ew, eh, r, g, b, a) end
         for _, wheel in ipairs(spec.wheels or {}) do
             local image = _loadElementSprite(wheel.sprite)
@@ -12277,7 +12294,7 @@ local function _drawControl(canvas, c, signature)
     -- gdsGui_schematic_resolveDisplayColor and ASSIGN COLOR/the design-mode
     -- edit menu's swatch picker below.
     local darkenMul = c.colorDarkenMul or 1
-    local spritePath = c.spritePaths and c.spritePaths[c.detentIndex + 1]
+    local spritePath = c.spritePaths and c.spritePaths[c.slideTravel and c.numDetents or c.detentIndex + 1]
     local function drawBodyWithColor(rr, gg, bb, aa)
         rr, gg, bb = rr * darkenMul, gg * darkenMul, bb * darkenMul
         if spritePath and _pipes.neutralControlSprites[spritePath] then
@@ -12290,7 +12307,7 @@ local function _drawControl(canvas, c, signature)
                 _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
             end
             _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath,
-                rotor and rotor.slide and _pipes.wireColorAt(canvas, c.id, signature))
+                rotor and rotor.slide and (c.detentIndex == c.numDetents - 1 and _pipes.wireColorAt(canvas, c.id, signature) or { rr, gg, bb }))
         else
             love.graphics.setColor(rr, gg, bb, aa)
             love.graphics.circle("line", cx, cy, rad)
@@ -12337,7 +12354,7 @@ local function _drawControl(canvas, c, signature)
         -- itself is in control mode. Static (just c.rotation) otherwise —
         -- see gdsGui_schematic_update's _overlayAnimAngle. Tinted the same as
         -- the base icon so the two layers read as one colored object.
-        local isOn = c.detentIndex == c.numDetents - 1
+        local isOn = c.detentIndex == c.numDetents - 1 and not c.isStopped
         local spinDeg = (canvas.mode == "control" and isOn) and math.deg(canvas._overlayAnimAngle or 0) or 0
         _drawElementSprite(c.overlaySpritePath, cx - artW, cy - artH, artW * 2, artH * 2, r, g, b, a,
             spinDeg + (c.rotation or 0))
