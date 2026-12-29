@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 31 of 38, 7 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 35 of 38, 3 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT, AIR CONDITIONING and ICE AND RAIN PROTECTION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -272,14 +272,31 @@ when ON and picked the coil, 4 x 4 (`_pitotHeat`), in the demo (`_DEMO_AIRCRAFT_
 converts saved plain knobs. WINDSHIELD HEAT (ICE AND RAIN PROTECTION) is done: cockpit windshield, single pane and
 defrost symbol presented, user asked for one windshield as wide as the jet background's, with an even number of
 panes up to 6; wall to wall on the nose (about 20 x 7.5), PANES 2, 4 or 6 at placement and in PROPERTIES (`_windshieldHeat`), the first control that
-isn't square (`gdsGui_schematic_setControlHeightRatio`), on the demo's nose (`_DEMO_AIRCRAFT_REVISION` 43):
+isn't square (`gdsGui_schematic_setControlHeightRatio`), on the demo's nose (`_DEMO_AIRCRAFT_REVISION` 43).
+AUTOPILOT SERVO (FLIGHT CONTROLS) is done: motor with cable drum, servo with swinging arm and lighted AP button presented,
+user picked the arm, 4 x 4, green and tilted when ON and swinging in control mode (`_autopilotServo`, the library's
+`swing`); the demo has one on each elevator and one on the rudder, unwired (`_DEMO_AIRCRAFT_REVISION` 44). FLIGHT CONTROLS also has two kinds of connector now, CABLE and
+HYDRAULIC LINE (`_FLIGHT_CONTROL_LINES`, `w.connectorKind`); older lines are cables.
+CABLE RUN is gone from the catalog, since a CABLE does its job; cables run round a pulley at each bend.
+Both kinds are drawn as a supply line and its return, running opposite ways, and only between a source and a sink that's
+on the move (`_feedConnectors`, the library's `markRuns` and `drawPair`).
+HYDRAULIC's pipes are the same kind of pair (its medium's `isClosedLoop`): an actuator's rod slides, fluid moves only
+meanwhile (or for a leak or a filling tank), and what an actuator takes comes back to the reservoir.
+CONTROL SURFACE needs no sprite: a 6 x 3 rectangle, reshapable as a fuel tank, with 2 (UP, DOWN) or 4 (UP, 1, 2, FULL)
+POSITIONS and two hinges on its HINGE SIDE, moved from its control-mode pop-up while force reaches it (`_surface`, `_DEMO_AIRCRAFT_REVISION` 45).
+BELLCRANK (FLIGHT CONTROLS) is new and done: torque tube, bellcrank and torque tube with clutch presented, user picked the
+bellcrank, 6 x 6; its LINK, SAME or OPPOSITE, makes the surfaces on its two cables move together (`_bellcrank`, the
+library's `setTiltingSprite`), in the demo between two ailerons (`_DEMO_AIRCRAFT_REVISION` 46).
+CONTROL COLUMN (FLIGHT CONTROLS) is done: yoke, column from the side, center stick and the view from above presented, user
+settled on the yoke with its column and base below, 6 x 6. A tap in control mode shows four arrows round it (the library's `_nudge`),
+each press a fifth of the way; surfaces follow by their MOVES AS (`_column`, `_surface.role`), `_DEMO_AIRCRAFT_REVISION` 47:
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
-- [ ] AUTOPILOT SERVO (FLIGHT CONTROLS)
+- [x] AUTOPILOT SERVO (FLIGHT CONTROLS)
+- [x] BELLCRANK (FLIGHT CONTROLS)
 - [x] BLEED AIR SOURCE (PNEUMATICS, PRESSURIZATION)
 - [x] CABIN TEMP CONTROLLER (AIR CONDITIONING)
-- [ ] CABLE RUN (FLIGHT CONTROLS)
-- [ ] CONTROL COLUMN (FLIGHT CONTROLS)
-- [ ] CONTROL SURFACE (FLIGHT CONTROLS)
+- [x] CONTROL COLUMN (FLIGHT CONTROLS)
+- [x] CONTROL SURFACE (FLIGHT CONTROLS)
 - [x] CONTROLLER (PRESSURIZATION)
 - [x] CREW MASK (OXYGEN)
 - [x] DISCHARGE NOZZLE (FIRE PROTECTION)

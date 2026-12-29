@@ -968,16 +968,21 @@ _actuator = {
 -- Rod out, the barrel holds fluid in the feeding pipe's color; the actuator
 -- itself stays pipe-wall gray, rod in or out.
 gdsGui_schematic_setControlFluidSprite(_actuator.EXTENDED, _actuator.FLUID, _actuator.RETRACTED)
+gdsGui_schematic_setSlidingSprite({ still = "Sprites/element_hydraulicActuatorBarrel.png", moving = "Sprites/element_hydraulicActuatorRod.png",
+    fluid = _actuator.FLUID, stroke = 339 / 1080, from = 95 / 1080 }, _actuator.RETRACTED, _actuator.EXTENDED)
 function _actuator.isActuator(e)
     return e.spritePath == _actuator.RETRACTED or e.spritePath == _actuator.EXTENDED
 end
 -- Rod out on every actuator with pressure at it, in on the rest.
 -- pressureAt(id): the PSI reaching that element, nil for none. It's not
--- compared to the actuator's own PSI REQUIREMENT, which is still just text.
+-- compared to the actuator's own PSI REQUIREMENT, which is still just text. The rod
+-- slides there (e.travel, see gdsGui_schematic_setSlidingSprite), and back by itself.
 function _actuator.updateSprites(canvas, pressureAt)
     for _, e in ipairs(canvas.elements) do
         if _actuator.isActuator(e) then
-            e.spritePath = (pressureAt(e.id) or 0) > 0 and _actuator.EXTENDED or _actuator.RETRACTED
+            local isOut = (pressureAt(e.id) or 0) > 0
+            e.spritePath = isOut and _actuator.EXTENDED or _actuator.RETRACTED
+            e.travel, e.returnsUnfed = isOut and 1 or 0, true
         end
     end
 end
@@ -1356,11 +1361,357 @@ function _windshieldHeat.gridSize(canvasW)
     return math.max(2, 2 * math.floor(_windshieldHeat.WIDTH * canvasW / 4 + 0.5))
 end
 
+-- A closed loop's one connector (a medium's isClosedLoop): a supply pipe and its return,
+-- narrow enough for the pipes on a manifold's neighboring ports to clear each other.
+_CLOSED_LOOP_LINES = { { name = "PIPE", scale = 0.8 } }
+
+-- FLIGHT CONTROLS' two connectors, for the library's gdsGui_schematic_setConnectorKinds.
+-- Lines saved before there were two are cables. A live hydraulic line shows HYDRAULIC's red.
+_FLIGHT_CONTROL_LINES = {
+    { name = "CABLE", isCable = true, bendSprite = "Sprites/line_cablePulley.png" },
+    { name = "HYDRAULIC LINE", liveColor = require("model.media.hydraulic").style.powered },
+}
+
+-- AUTOPILOT SERVO (FLIGHT CONTROLS): a servo box, its arm upright when OFF. ON turns
+-- the arm green and tilts it, and in control mode it swings, working its pushrod.
+_autopilotServo = {
+    SPRITES = { "Sprites/control_autopilotServoOff.png", "Sprites/control_autopilotServoOn.png" },
+    SWING = {
+        plate = "Sprites/control_autopilotServoPlate.png", gap = "Sprites/control_autopilotServoGap.png",
+        arm = "Sprites/control_autopilotServoArm.png", rod = "Sprites/control_autopilotServoRod.png",
+        x = 480 / 1080, y = 740 / 1080, r = 520 / 1080, rodX = 100 / 1080, degrees = 27, seconds = 4,
+    },
+}
+gdsGui_schematic_setRotorSprite(_autopilotServo.SPRITES[2], { isTinted = true, swing = _autopilotServo.SWING })
+
+-- CONTROL SURFACE (FLIGHT CONTROLS): a rectangle whose outline can be redrawn, as a fuel
+-- tank's. e.surfacePositions says how many positions it has, 2 or 4 (its POSITIONS row),
+-- and e.surfacePosition which it's in, from 0, UP; e.travel is how far that is, which the
+-- library draws from the free edge toward the two hinges on e.hingeSide. In control mode its pop-up moves it, while force reaches it.
+_surface = {
+    GRID_W = 6, GRID_H = 3,
+    NAMES = { [2] = { "UP", "DOWN" }, [4] = { "UP", "1", "2", "FULL" } },
+}
+
+function _surface.isSurface(e)
+    return e.surfacePositions ~= nil
+end
+
+function _surface.names(e)
+    return _surface.NAMES[tonumber(e.surfacePositions)] or _surface.NAMES[2]
+end
+
+function _surface.setPosition(e, position)
+    local last = #_surface.names(e) - 1
+    e.surfacePosition = math.max(0, math.min(last, position))
+    e.travel = e.surfacePosition / last
+end
+
+-- A surface keeps how far it's moved, as near as it can, when its number of positions changes.
+function _surface.setCount(e, count)
+    local travel = e.travel or 0
+    e.surfacePositions = _surface.NAMES[tonumber(count)] and tonumber(count) or 2
+    e.hingeSide = e.hingeSide or "TOP"
+    _surface.setPosition(e, math.floor(travel * (e.surfacePositions - 1) + 0.5))
+end
+
+-- Which way a control column moves it: ELEVATOR (pushed goes down), L or R AILERON (turned
+-- right, the left one goes down and the right one up), or NONE. Flaps, with 4 positions, never.
+_surface.ROLES = { ELEVATOR = "pitch", ["L AILERON"] = "roll", ["R AILERON"] = "roll" }
+function _surface.role(e)
+    if #_surface.names(e) == 4 then return "NONE" end
+    return e.surfaceRole or "ELEVATOR"
+end
+
+function _surface.text(e)
+    local travel = e.travel or 0
+    if #_surface.names(e) == 2 and travel > 0 and travel < 1 then -- between its two
+        local percent = math.floor((travel - 0.5) * 200 + 0.5)
+        if math.abs(travel - 0.5) < 1e-9 then return "NEUTRAL" end
+        return (percent < 0 and "UP\n" or "DOWN\n") .. math.abs(percent) .. "%"
+    end
+    return _surface.names(e)[(e.surfacePosition or 0) + 1]
+end
+
+-- The placement grid's and PROPERTIES menu's rows. isMirror: e is the surface that a new
+-- one is to be the left-right image of.
+function _surface.rows(e, isMirror)
+    local side = e and e.hingeSide or "TOP"
+    local role = e and _surface.role(e) or "ELEVATOR"
+    if isMirror then
+        side = ({ LEFT = "RIGHT", RIGHT = "LEFT" })[side] or side
+        role = ({ ["L AILERON"] = "R AILERON", ["R AILERON"] = "L AILERON" })[role] or role
+    end
+    local rows = {
+        { key = "surfacePositions", label = "POSITIONS", target = "surfacePositions", choices = { "2", "4" },
+            value = tostring(e and #_surface.names(e) or 2) },
+        { key = "hingeSide", label = "HINGE SIDE", target = "field", choices = { "TOP", "RIGHT", "BOTTOM", "LEFT" }, value = side },
+    }
+    if not e or #_surface.names(e) == 2 then
+        rows[3] = { key = "surfaceRole", label = "MOVES AS", target = "field", choices = { "ELEVATOR", "L AILERON", "R AILERON", "NONE" }, value = role }
+    end
+    return rows
+end
+
+-- attribution: {node id -> set of the sources reaching it}.
+function _surface.sense(canvas, attribution)
+    for _, e in ipairs(canvas.elements) do
+        if _surface.isSurface(e) then e.surfaceHasForce = (attribution[e.id] and next(attribution[e.id])) ~= nil end
+    end
+end
+
+-- BELLCRANK (FLIGHT CONTROLS): a lever joining the cables on its two ports, so every
+-- surface on them moves together: the same way with its LINK on SAME, both ports at the
+-- lever's one end, or the other way on OPPOSITE, a port at each end. Which link it has is
+-- which of the two sprites it shows; e.travel is how far the cable on its first port is.
+_bellcrank = {
+    BODY = { SAME = "Sprites/element_bellcrankSame.png", OPPOSITE = "Sprites/element_bellcrankOpposite.png" },
+    TERMINALS = {
+        SAME = { { x = -0.5, y = -1 / 3, exitX = -1, exitY = 0 }, { x = 0.5, y = -1 / 3, exitX = 1, exitY = 0 } },
+        OPPOSITE = { { x = -0.5, y = -1 / 3, exitX = -1, exitY = 0 }, { x = 0.5, y = 1 / 3, exitX = 1, exitY = 0 } },
+    },
+    GRID = 6,
+    groupOf = setmetatable({}, { __mode = "k" }), -- surface -> what it moves with, see settle
+}
+for link, body in pairs(_bellcrank.BODY) do
+    local part = body:gsub("%.png$", "")
+    local isSame = link == "SAME"
+    local r = (isSame and 620 or 360) / 1080
+    gdsGui_schematic_setTiltingSprite(body, { still = part .. "Mount.png", gap = part .. "Gap.png", moving = part .. "Lever.png",
+        x = 0.5, y = (isSame and 800 or 540) / 1080, degrees = isSame and 13 or 21, rodW = 64 / 1080,
+        rods = { { side = -1, r = r }, { side = 1, r = isSame and r or -r } } })
+end
+
+function _bellcrank.linkOf(e)
+    for link, body in pairs(_bellcrank.BODY) do
+        if e.spritePath == body then return link end
+    end
+    return nil
+end
+
+function _bellcrank.setLink(e, link)
+    if not _bellcrank.BODY[link] then return end
+    e.spritePath = _bellcrank.BODY[link]
+    e.terminals = {}
+    for i, port in ipairs(_bellcrank.TERMINALS[link]) do
+        e.terminals[i] = { x = port.x, y = port.y, exitX = port.exitX, exitY = port.exitY }
+    end
+    e.travel = e.travel or 0.5
+end
+
+-- The placement grid's and PROPERTIES menu's row.
+function _bellcrank.row(e)
+    return { key = "bellcrankLink", label = "LINK", target = "bellcrankLink", choices = { "SAME", "OPPOSITE" }, value = _bellcrank.linkOf(e) }
+end
+
+-- Moves everything linked to surface e to where it now is.
+function _bellcrank.follow(e)
+    local group = _bellcrank.groupOf[e]
+    if not group then return end
+    local side = 1
+    for _, member in ipairs(group) do if member.item == e then side = member.side end end
+    for _, member in ipairs(group) do
+        if member.item ~= e then
+            local travel = member.side == side and e.travel or 1 - e.travel
+            member.item.travel = travel
+            if _surface.isSurface(member.item) then
+                member.item.surfacePosition = math.floor(travel * (#_surface.names(member.item) - 1) + 0.5)
+            end
+        end
+    end
+end
+
+-- Finds which surfaces the canvas's bellcranks link, and lines each lot up with its first.
+-- A link runs along connectors of either kind, but not through a source or an open gate.
+-- blocks: {item id -> true} for those.
+function _bellcrank.settle(canvas, blocks)
+    local items, wiresAt, cranks = {}, {}, 0
+    for _, e in ipairs(canvas.elements) do
+        items[e.id] = e
+        _bellcrank.groupOf[e] = nil
+        local link = _bellcrank.linkOf(e)
+        if link then
+            cranks = cranks + 1
+            e.travel, e.flipsPull = e.travel or 0.5, link == "OPPOSITE" or nil
+        end
+    end
+    if cranks == 0 then return end
+    for _, w in ipairs(canvas.wires) do
+        for _, ends in ipairs({ { w.fromElementId, w.fromTerminal, w.toElementId, w.toTerminal }, { w.toElementId, w.toTerminal, w.fromElementId, w.fromTerminal } }) do
+            wiresAt[ends[1]] = wiresAt[ends[1]] or {}
+            table.insert(wiresAt[ends[1]], ends)
+        end
+    end
+    -- The surfaces and bellcranks that move with a surface. One a column moves the other way
+    -- round (an elevator, for an aileron) is on cables of its own, so it isn't among them; one no column moves (flaps) is only if
+    -- there's a bellcrank between the two.
+    local function linkedTo(start)
+        local axis = _surface.ROLES[_surface.role(start)]
+        local group, surfaces, seen, queue = {}, 0, { [start.id] = true }, { { start.id, 1 } }
+        while #queue > 0 do
+            -- side: 1 for what moves as start does, -1 for the other way, at this item's first port.
+            local id, side, port, isPastCrank = unpack(table.remove(queue, 1), 1, 4)
+            local item = items[id]
+            local isCrank, isSurface = item and _bellcrank.linkOf(item) ~= nil, item and _surface.isSurface(item)
+            local flips = isCrank and item.flipsPull
+            if flips and port == 2 then side = -side end
+            local ownAxis = isSurface and _surface.ROLES[_surface.role(item)] or nil
+            if isCrank or isSurface and (axis == ownAxis or isPastCrank and not (axis and ownAxis)) then
+                table.insert(group, { item = item, side = side })
+                if isSurface then surfaces = surfaces + 1 end
+            end
+            for _, ends in ipairs(not blocks[id] and wiresAt[id] or {}) do
+                if not seen[ends[3]] then
+                    seen[ends[3]] = not blocks[ends[3]]
+                    table.insert(queue, { ends[3], flips and ends[2] == 2 and -side or side, ends[4], isPastCrank or isCrank })
+                end
+            end
+        end
+        return group, surfaces
+    end
+    -- Surfaces that share a bellcrank first; one alone on it moves just its lever.
+    for _, isAlone in ipairs({ false, true }) do
+        for _, start in ipairs(canvas.elements) do
+            if _surface.isSurface(start) and not _bellcrank.groupOf[start] then
+                local group, surfaces = linkedTo(start)
+                local free, hasCrank = {}, false
+                for _, member in ipairs(group) do
+                    if not _bellcrank.groupOf[member.item] then
+                        table.insert(free, member)
+                        hasCrank = hasCrank or _bellcrank.linkOf(member.item) ~= nil
+                    end
+                end
+                if hasCrank and (surfaces == 1) == isAlone then
+                    for _, member in ipairs(free) do _bellcrank.groupOf[member.item] = free end
+                    _bellcrank.follow(start)
+                end
+            end
+        end
+    end
+end
+
+-- CONTROL COLUMN (FLIGHT CONTROLS): a yoke seen by its pilot, on a column that slides up its
+-- base. A tap in control mode puts an arrow on each side of it: up pushes it, down pulls it,
+-- and left and right turn the wheel, each press one of the STEPS from neutral to all the
+-- way. e.yokePitch (pushed is +) and e.yokeRoll (right is +) count them, and every surface
+-- its force reaches goes along, by the surface's MOVES AS (see _surface.role).
+_column = {
+    GRID_W = 6, GRID_H = 6, OLD_W = 2, OLD_H = 3, -- its size now, and as a plain box
+    STEPS = 5,
+    BODY = "Sprites/element_controlColumn.png",
+    TERMINALS = { { x = 1 / 6, y = 1 / 3, exitX = 1, exitY = 0 }, { x = -1 / 6, y = 1 / 3, exitX = -1, exitY = 0 },
+        { x = 0, y = 0.5, exitX = 0, exitY = 1 } },
+    feeds = setmetatable({}, { __mode = "k" }), -- surface -> set of the sources reaching it
+}
+gdsGui_schematic_setYokeSprite(_column.BODY, {
+    base = "Sprites/element_controlColumnBase.png", shaftGap = "Sprites/element_controlColumnShaftGap.png",
+    shaft = "Sprites/element_controlColumnShaft.png", wheelGap = "Sprites/element_controlColumnWheelGap.png",
+    wheel = "Sprites/element_controlColumnWheel.png", buttons = "Sprites/element_controlColumnButtons.png",
+    x = 0.5, y = 500 / 1080, slide = 90 / 1080, degrees = 30, steps = _column.STEPS,
+})
+
+function _column.isColumn(e)
+    return e.spritePath == _column.BODY
+end
+
+-- Puts every surface a column reaches where that column has it, and what's linked to it.
+function _column.settle(canvas, attribution)
+    local columns = {}
+    for _, e in ipairs(canvas.elements) do
+        if _column.isColumn(e) then table.insert(columns, e) end
+        if _surface.isSurface(e) then e.movedBy, _column.feeds[e] = nil, attribution[e.id] end
+    end
+    for _, e in ipairs(columns[1] and canvas.elements or {}) do
+        local role = _surface.isSurface(e) and _surface.role(e)
+        for _, column in ipairs(role and _surface.ROLES[role] and not e.movedBy and columns or {}) do
+            if attribution[e.id] and attribution[e.id][column.id] then
+                local steps = role == "ELEVATOR" and (column.yokePitch or 0) or (column.yokeRoll or 0)
+                if role == "R AILERON" then steps = -steps end
+                e.travel = (_column.STEPS + steps) / (2 * _column.STEPS)
+                e.surfacePosition = math.floor(e.travel + 0.5)
+                e.movedBy = column.label or column.id
+                for _, member in ipairs(_bellcrank.groupOf[e] or {}) do
+                    if _surface.isSurface(member.item) then member.item.movedBy = e.movedBy end
+                end
+                _bellcrank.follow(e)
+                break
+            end
+        end
+    end
+end
+
+function _column.canPress(column, dx, dy)
+    return math.abs((column.yokePitch or 0) - dy) <= _column.STEPS and math.abs((column.yokeRoll or 0) + dx) <= _column.STEPS
+end
+
+-- One arrow's press (dx, dy: -1, 0 or 1, y down). Another column on any of the same
+-- surfaces, a copilot's, moves with it.
+function _column.press(canvas, column, dx, dy)
+    if not _column.canPress(column, dx, dy) then return end
+    column.yokePitch = (column.yokePitch or 0) - dy
+    column.yokeRoll = (column.yokeRoll or 0) + dx
+    for _, e in ipairs(canvas.elements) do
+        local feeds = _surface.isSurface(e) and _column.feeds[e]
+        if feeds and feeds[column.id] then
+            for _, other in ipairs(canvas.elements) do
+                if feeds[other.id] and _column.isColumn(other) then
+                    other.yokePitch, other.yokeRoll = column.yokePitch, column.yokeRoll
+                end
+            end
+        end
+    end
+end
+
+-- Which way power goes along each connector (w.feedDirection, see the library's markRuns):
+-- away from the nearest source that's on. isLive: {wire id -> true}; oneWay: {wire id ->
+-- "forward"|"reverse"}, the ones that only go one way (at a pump's ports or a check valve);
+-- roots: the sources that are on, a list of lists, each of a higher rank than the next:
+-- one feeds whatever it can reach, lower-ranked sources included; isOpen: {item id ->
+-- true}, the gates that are open.
+function _feedConnectors(wires, isLive, oneWay, roots, isOpen)
+    local wiresAt, distance = {}, {}
+    for _, w in ipairs(wires) do
+        w.feedDirection = nil
+        if isLive[w.id] then
+            for _, id in ipairs({ w.fromElementId, w.toElementId }) do
+                wiresAt[id] = wiresAt[id] or {}
+                table.insert(wiresAt[id], w)
+            end
+        end
+    end
+    for rank, ids in ipairs(roots) do
+        local queue, head = {}, 1
+        for _, id in ipairs(ids) do
+            if not distance[id] then
+                distance[id] = rank * 100000
+                table.insert(queue, id)
+            end
+        end
+        while queue[head] do
+            local id = queue[head]
+            head = head + 1
+            for _, w in ipairs(not isOpen[id] and wiresAt[id] or {}) do
+                local isForward = w.fromElementId == id
+                local farId = isForward and w.toElementId or w.fromElementId
+                local direction = isForward and "forward" or "reverse"
+                if not oneWay[w.id] or oneWay[w.id] == direction then
+                    if not distance[farId] then
+                        distance[farId] = distance[id] + 1
+                        table.insert(queue, farId)
+                    end
+                    if distance[farId] > distance[id] or oneWay[w.id] then w.feedDirection = direction end
+                end
+            end
+        end
+    end
+end
+
 -- What each system's OFF/ON controls that were plain knobs now wear, for
 -- _convertLegacySchematicSystem: all twice the size they were.
 _knobArt = {
     ["POWERPLANT"] = { ["STARTER"] = _starter, ["IGNITION"] = _ignition },
     ["ICE AND RAIN PROTECTION"] = { ["PITOT HEAT"] = _pitotHeat },
+    ["FLIGHT CONTROLS"] = { ["AUTOPILOT SERVO"] = _autopilotServo },
 }
 
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
@@ -1467,6 +1818,7 @@ _inlineArt = {
     ["POWERPLANT"] = { ["OIL COOLER"] = _oilCooler, ["OIL FILTER"] = _oilFilter },
     ["AIR CONDITIONING"] = { ["PACK"] = _pack, ["HEAT EXCHANGER"] = _heatExchanger,
         ["WATER SEPARATOR"] = _waterSeparator },
+    ["FLIGHT CONTROLS"] = { ["CONTROL COLUMN"] = _column },
 }
 
 -- DISCHARGE NOZZLE: a flared cone, its port the middle of its left edge. It
@@ -1768,7 +2120,8 @@ end
 -- than as plain wires, and this is what its menus call them: PIPE for a system
 -- carrying liquid, DUCT for one carrying gas. connectorName: a more specific name
 -- for the menus. loopName: a second connector the ADD menu lists beside it, one
--- only the elements given that line kind take (see _fireDetector).
+-- only the elements given that line kind take (see _fireDetector). connectorKinds: for
+-- connectors of more than one kind, all listed instead (see _FLIGHT_CONTROL_LINES).
 --
 -- Changing an existing item below (its sprite(s), terminals, componentType,
 -- default shape, ...)? Read _convertLegacySchematicSystem's own CHECKLIST
@@ -2509,7 +2862,7 @@ local SCHEMATIC_CATALOG = {
     }},
     -- The yoke-to-surface command chain -- a plain WIRE network like
     -- ELECTRICAL (no pipeConnectors below), not a PIPE/DUCT carrying a
-    -- fluid/gas: a control column's own input, a cable run, and a servo's
+    -- fluid/gas: a control column's own input, a cable, and a servo's
     -- own output are all the same "FORCE" magnitude (model/media/
     -- flightControls.lua), not a voltage or a pressure. source = a pilot's
     -- own manual input or an autopilot/trim's own powered one, path = the
@@ -2517,7 +2870,7 @@ local SCHEMATIC_CATALOG = {
     -- surface actually being driven -- the same source/path/gate/sink
     -- vocabulary every other system already uses, just read as mechanical
     -- linkage instead of current/fluid/air.
-    { system = "FLIGHT CONTROLS", items = {
+    { system = "FLIGHT CONTROLS", connectorKinds = _FLIGHT_CONTROL_LINES, items = {
         -- The pilot's own primary input -- always "there" whenever placed,
         -- same always-on-when-placed role BATTERY/FUEL TANK play in their
         -- own systems (this system has no separate switchable-source
@@ -2525,26 +2878,20 @@ local SCHEMATIC_CATALOG = {
         -- defaultProperties — FORCE already comes from the placement grid's
         -- own source TYPE/VALUE row (same reasoning BATTERY's own comment,
         -- above in the ELECTRICAL catalog, gives for VOLTAGE).
-        { label = "CONTROL COLUMN", abbrev = "FCCC", kind = "element", shapeType = "rect",
-          gridW = 2, gridH = 3, componentType = "source" },
+        { label = "CONTROL COLUMN", abbrev = "FCCC", kind = "element", shapeType = "rect", spritePath = _column.BODY,
+          terminals = _column.TERMINALS, gridW = _column.GRID_W, gridH = _column.GRID_H, componentType = "source" },
         -- An alternate, pilot-switchable input: mirrors GENERATOR/PUMP's own
         -- split from BATTERY/ACCUMULATOR exactly -- CONTROL COLUMN above is
         -- the always-present manual source, this is the powered one that
         -- can be engaged/disengaged on top of it.
         { label = "AUTOPILOT SERVO", abbrev = "FCAP", kind = "control", presets = { {"OFF", "ON"} },
-          gridSize = 2, componentType = "source" },
+          spritePaths = _autopilotServo.SPRITES, gridSize = 4, componentType = "source" },
         -- Same powered, switchable source role AUTOPILOT SERVO just above
         -- plays, its own separate control since a real airframe engages
         -- trim and autopilot independently (trim can run with the autopilot
         -- off, and vice versa).
         { label = "TRIM ACTUATOR", abbrev = "FCTA", kind = "control", presets = { {"OFF", "ON"} },
           gridSize = 2, componentType = "source" },
-        -- No defaultProperties — FORCE is sensed, not authored (same
-        -- reasoning MANIFOLD's own comment, above in the HYDRAULIC catalog,
-        -- gives). The cable/pushrod/linkage run itself -- same plain
-        -- through-node role BUS plays one system over.
-        { label = "CABLE RUN", abbrev = "FCCR", kind = "element", shapeType = "rect",
-          gridW = 4, gridH = 2, componentType = "path" },
         -- Ground gust lock -- same single-item pattern as every other
         -- system's own SHUTOFF VALVE/SWITCH: the lock itself IS the
         -- control, CLOSED meaning locked (surfaces held, command chain
@@ -2561,7 +2908,7 @@ local SCHEMATIC_CATALOG = {
         -- node -- same "logic box" reasoning PRESSURIZATION's own
         -- CONTROLLER gives one system over (nothing current/fluid/force
         -- passes THROUGH a feel computer the way it does through a column,
-        -- cable run, or servo; it only shapes how much force the pilot
+        -- cable, or servo; it only shapes how much force the pilot
         -- feels back). defaultProperties = {"GAIN"} is the same free-text
         -- row CONTROLLER's own CABIN ALT/RATE are.
         { label = "FEEL COMPUTER", abbrev = "FCFC", kind = "element", shapeType = "rect",
@@ -2570,6 +2917,10 @@ local SCHEMATIC_CATALOG = {
         -- comment gives one system over -- an indicator/stick-shaker, not a
         -- connected/disconnected flow state.
         { label = "STALL WARNING", abbrev = "FCSW", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        -- Joins two cable runs so the surfaces on them move together, the same way or
+        -- opposite ways (see _bellcrank): both elevators, or a left and a right aileron.
+        { label = "BELLCRANK", abbrev = "FCBC", kind = "element", shapeType = "rect", spritePath = _bellcrank.BODY.SAME,
+          terminals = _bellcrank.TERMINALS.SAME, gridW = _bellcrank.GRID, gridH = _bellcrank.GRID, componentType = "path" },
         -- The consuming end — an aileron, elevator, rudder, flap, or
         -- spoiler, whatever it actually is. One generic entry rather than a
         -- separate catalog row per surface, same reasoning HYDRAULIC's own
@@ -2577,8 +2928,8 @@ local SCHEMATIC_CATALOG = {
         -- names this one whatever it actually is right there.
         -- suggestedName = "USER#_SURF" is the same fill-in-the-blank
         -- template HYDRAULIC's own ACTUATOR ("USER#_ACT") already is.
-        { label = "CONTROL SURFACE", abbrev = "FCSF", kind = "element", shapeType = "circle",
-          gridW = 2, gridH = 2, componentType = "sink", suggestedName = "USER#_SURF" },
+        { label = "CONTROL SURFACE", abbrev = "FCSF", kind = "element", shapeType = "rect", reshapable = true,
+          surfacePositions = 2, gridW = _surface.GRID_W, gridH = _surface.GRID_H, componentType = "sink", suggestedName = "USER#_SURF" },
     }},
     -- The pack/distribution side of cabin conditioning -- a gas DUCT system
     -- like PNEUMATICS/PRESSURIZATION/ICE AND RAIN PROTECTION (model/media/
@@ -2788,7 +3139,10 @@ _DEMO_CIRCUITS = {
                                     sink = "ANTI-ICE OUTLET", supply = 45, iceDetector = "ICE DETECTOR", iceLight = "ICE WARNING LIGHT",
                                     switches = { "PITOT HEAT", "WINDSHIELD HEAT" } },
     ["FLIGHT CONTROLS"]         = { source = "CONTROL COLUMN", gate = "DISCONNECT SWITCH", sink = "CONTROL SURFACE",
-                                    positions = { "OPEN", "CLOSED" }, supply = 20 },
+                                    positions = { "OPEN", "CLOSED" }, supply = 20,
+                                    inline = { "BELLCRANK" }, link = "OPPOSITE", -- a pair of ailerons
+                                    -- on the jet background's left and right elevators and its rudder, in its 1080 x 1080 drawing
+                                    servo = "AUTOPILOT SERVO", servoSpots = { { 475, 1033 }, { 605, 1033 }, { 540, 985 } } },
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
                                     fan = "RECIRCULATION FAN", tempController = "CABIN TEMP CONTROLLER",
                                     sink = "AIR OUTLET", supply = 45 },
@@ -2796,7 +3150,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 43
+_DEMO_AIRCRAFT_REVISION = 47
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -2941,6 +3295,7 @@ function _buildDemoCatalogSystem(catalogEntry)
             w = item.gridW * 2 / canvasW, h = item.gridH * 2 / canvasH,
             rotation = item.rotation or 0, defaultColor = gray(), properties = {}, voltage = voltage,
         }
+        if item.surfacePositions then _surface.setCount(e, item.surfacePositions) end
         table.insert(sys.elements, e)
         return e
     end
@@ -2981,12 +3336,22 @@ function _buildDemoCatalogSystem(catalogEntry)
         for _, item in ipairs(inline) do
             local e = addElement(item, left + item.gridW / 2, nil, sinkY)
             table.insert(links, { feedId, e.id, 2, 1 })
+            if circuit.link then -- a second sink above, on the line into the bellcrank
+                _bellcrank.setLink(e, circuit.link)
+                local other = addElement(sink, left - GAP / 2, nil, -8)
+                table.insert(links, { feedId, other.id, 2 })
+                other.surfaceRole = "L AILERON"
+                local elevator = addElement(sink, left - GAP / 2, nil, 8)
+                table.insert(links, { feedId, elevator.id, 2 })
+                elevator.hingeSide = "TOP"
+            end
             left, feedId = left + item.gridW + GAP, e.id
             -- What follows is level with its outlet, wherever its inlet is.
-            sinkY = sinkY + math.floor((item.terminals[2].y - item.terminals[1].y) * item.gridH + 0.5)
+            sinkY = sinkY + math.floor((e.terminals[2].y - e.terminals[1].y) * item.gridH + 0.5)
         end
         local out = addElement(sink, left + acrossW(sink) / 2, nil, sinkY)
         out.loads = copyList(circuit.loads)
+        if circuit.link then out.surfaceRole = "R AILERON" end
         table.insert(links, { feedId, out.id, 2, out.terminals and (sink.rotation == 90 and 2 or 1) })
     else
         local left, feedId, feedPort = gateHalf + GAP, gateId, 2
@@ -3038,8 +3403,12 @@ function _buildDemoCatalogSystem(catalogEntry)
     end
     -- A control on its own, wired to nothing.
     local function addPanelControl(item, centerUnits, y)
+        local n = 1
+        for _, other in ipairs(sys.controls) do
+            if other.id == item.label .. "_" .. n then n = n + 1 end
+        end
         table.insert(sys.controls, {
-            id = item.label .. "_1", label = item.abbrev .. "_1", x = toX(centerUnits), y = toY(y),
+            id = item.label .. "_" .. n, label = item.abbrev .. "_" .. n, x = toX(centerUnits), y = toY(y),
             positions = copyList(item.presets[1]), numDetents = 2, detentIndex = 0,
             spritePaths = copyList(item.spritePaths), componentType = item.componentType, defaultColor = gray(), colorDarkenMul = 1, rotation = 0,
             radiusScale = item.gridSize / (0.045 * math.min(canvasW, canvasH)),
@@ -3058,6 +3427,12 @@ function _buildDemoCatalogSystem(catalogEntry)
         else
             addPanelControl(_demoCatalogItem(systemType, label), gateHalf + GAP + 11 - (i - 1) * 10, 10)
         end
+    end
+    for _, spot in ipairs(circuit.servoSpots or {}) do -- wired to nothing, each its own source
+        addPanelControl(_demoCatalogItem(systemType, circuit.servo), 0, 0)
+        local c = sys.controls[#sys.controls]
+        c.x, c.y = spot[1] / 1080, 0.5 + (spot[2] / 1080 - 0.5) * canvasW / canvasH
+        c.voltage, c.poweredColor = src.voltage, copyList(src.poweredColor)
     end
     -- A second source, below the ducts and joining them at the sink; the check valve
     -- before it keeps this air out of the pack. At the first's pressure, since sources
@@ -4441,6 +4816,16 @@ function _convertLegacySchematicSystem(sys, report)
         end
     end
 
+    -- Control surfaces saved while they were a small circle: a 2-position rectangle.
+    for _, e in ipairs(sys.elements) do
+        if sys.systemType == "FLIGHT CONTROLS" and e.componentType == "sink" and e.shapeType == "circle" and not e.spritePath then
+            e.shapeType = "rect"
+            _surface.setCount(e, 2)
+            _growSavedElement(sys, e, 2, 2, _surface.GRID_W, _surface.GRID_H)
+            bump("updated control surface(s) to rectangles")
+        end
+    end
+
     -- Fire and ice warning lights saved while they were an OFF/ON control, told apart by
     -- the id the catalog gave them: now an element, twice the size about the same
     -- center, under the same id. Its position leaves every snapshot's combination; of two that
@@ -5539,7 +5924,7 @@ local function _solveCurrentSchematic()
     if canvas.connectorNoun == "PIPE" then
         _relief.sealShut(canvas.elements, graph)
         local conducting, stores, offSources, pressures = _fluidFlowInputs(canvas, componentTypes)
-        local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores)
+        local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores, medium.isClosedLoop)
         fluidReachable = {}
         for wireId in pairs(flow.wetWires) do fluidReachable[wireId] = true end
         -- A pump (or the ejector it drives) moves fluid on its own pressure,
@@ -5707,6 +6092,7 @@ local function _solveCurrentSchematic()
     _actuator.updateSprites(canvas, maxPressureReaching)
     _thermalDisc.updateSprites(canvas, attribution)
     _airOutlet.updateFlow(canvas, attribution)
+    _surface.sense(canvas, attribution)
     _cabin.sense(canvas, maxPressureReaching)
 
     -- A wire is live only when one of its ends actually feeds power into
@@ -5750,6 +6136,28 @@ local function _solveCurrentSchematic()
                 end
             end
         end
+    end
+    if not isDuct then
+        local isLive, oneWay, pumps, others, isOpen = {}, {}, {}, {}, {}
+        for _, w in ipairs(canvas.wires) do
+            isLive[w.id] = ModelSolver.wireFeed(graph, w.id, nodeStates, finalGateStates, sourceStates) and true or nil
+        end
+        for _, edge in ipairs(graph.edges) do
+            local ends = graph.wireEnds[edge.id]
+            if edge.directional and ends then oneWay[edge.id] = edge.fromId == ends.fromId and "forward" or "reverse" end
+        end
+        for id, role in pairs(componentTypes) do
+            if role == "source" and sourceStates[id] then
+                -- A pump runs its whole system, charging any accumulator on it.
+                table.insert(medium.isClosedLoop and _findSourceEntity(canvas, id).positions and pumps or others, id)
+            end
+            if role == "gate" and finalGateStates[id] ~= "closed" then isOpen[id] = true end
+        end
+        _feedConnectors(canvas.wires, isLive, oneWay, { pumps, others }, isOpen)
+        local blocks = {}
+        for id, role in pairs(componentTypes) do blocks[id] = role == "source" or isOpen[id] or nil end
+        _bellcrank.settle(canvas, blocks)
+        _column.settle(canvas, attribution)
     end
     canvas._ventingBottles = isDuct and _fireBottle.findVenting(canvas, attribution) or nil
     return result
@@ -7226,6 +7634,9 @@ local function _openSystemIntoCanvas(systemId, mode)
             el.tempSet, el.tempNow = e.tempSet, e.tempNow
             el.reliefPsi = e.reliefPsi
             el.discBlown = e.discBlown
+            el.surfacePositions, el.surfacePosition, el.travel = e.surfacePositions, e.surfacePosition, e.travel
+            el.hingeSide, el.surfaceRole = e.hingeSide, e.surfaceRole
+            el.yokePitch, el.yokeRoll = e.yokePitch, e.yokeRoll
             el.linkedDetectors = _deepCopyTable(e.linkedDetectors)
             el.relayLogic = _deepCopyTable(e.relayLogic)
         end
@@ -7259,6 +7670,8 @@ local function _openSystemIntoCanvas(systemId, mode)
             canvas.wires[#canvas.wires].gravityDirection = w.gravityDirection
             canvas.wires[#canvas.wires].fluidPercent = w.fluidPercent
             canvas.wires[#canvas.wires].waypoints = _deepCopyTable(w.waypoints)
+            canvas.wires[#canvas.wires].connectorKind = w.connectorKind
+            canvas.wires[#canvas.wires].feedSide = w.feedSide
         end
     end
     for _, a in ipairs(sys.annunciators or {}) do
@@ -7286,6 +7699,8 @@ local function _openSystemIntoCanvas(systemId, mode)
     local catalogEntry = sys.systemType and _findCatalogEntryForType(sys.systemType)
     gdsGui_schematic_setPipeConnectors("mainCanvas", catalogEntry and catalogEntry.pipeConnectors,
         catalogEntry and catalogEntry.connectorName)
+    gdsGui_schematic_setConnectorKinds("mainCanvas", catalogEntry and catalogEntry.connectorKinds
+        or _currentMedium().isClosedLoop and _CLOSED_LOOP_LINES or nil)
     gdsGui_schematic_setFlowStyle("mainCanvas", _currentMedium().flow)
     gdsGui_schematic_setWaveStyle("mainCanvas", _currentMedium().wave)
     gdsGui_schematic_setNumericPropertyKeys("mainCanvas", _currentMedium().numericPropertyKeys)
@@ -7742,7 +8157,9 @@ local function _openTypeMenu(canvasName, sys, role)
     if role == "path" then
         local canvas = _findSchematicCanvas()
         if canvas and (#canvas.elements + #canvas.controls) > 0 then
-            table.insert(names, sys.connectorName or "CONNECTOR")
+            for _, kind in ipairs(sys.connectorKinds or { { name = sys.connectorName or "CONNECTOR" } }) do
+                table.insert(names, kind.name)
+            end
             if sys.loopName then table.insert(names, sys.loopName) end
         end
     end
@@ -7771,6 +8188,7 @@ function schematicConnectorFromChosen(canvasName, index, optionText)
         canvas.pendingWirePortPick = fromId -- which plug first, same as from its own edit menu
     else
         canvas.pendingWireFromId = fromId
+        gdsGui_schematic_setNextConnectorKind(canvasName, _catalogChosenLineKind)
     end
 end
 
@@ -7840,6 +8258,10 @@ function schematicCatalogItemChosen(canvasName, index, optionText)
     end
     local connectorName = _catalogChosenSystem and _catalogChosenSystem.connectorName or "CONNECTOR"
     local wantsLoop = _catalogChosenSystem ~= nil and _catalogChosenSystem.loopName == optionText
+    _catalogChosenLineKind = nil
+    for _, kind in ipairs(_catalogChosenSystem and _catalogChosenSystem.connectorKinds or {}) do
+        if kind.name == optionText then _catalogChosenLineKind, connectorName = optionText, optionText end
+    end
     if optionText == connectorName or wantsLoop then
         -- Lets the user pick ANY already-placed element or control as a
         -- wire's starting point, without first having to tap that item's
@@ -10936,7 +11358,8 @@ function _fluidTick(dt)
     end
     local before = _currentSourceStates(canvas, componentTypes)
     _relief.sealShut(canvas.elements, graph)
-    local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores)
+    local flow = ModelFluid.computeFlow(graph, canvas.wires, conducting, offSources, pressures, stores,
+        _currentMedium().isClosedLoop)
     local changed, stillFeeding = ModelFluid.step(flow, stores, pipeUnits, elapsed)
     canvas._fluidStillFeeding = stillFeeding
     canvas.emptyPipeColor = _currentMedium().style.unpowered
@@ -11121,6 +11544,34 @@ function _thermalDisc.controlRows(entity)
     end
     show()
     return { discRow, button }
+end
+
+-- An element about to be placed has no positions yet: it's told by its catalog entry's shape.
+function _surface.isPending(pending)
+    return _currentMedium().name == "FLIGHT CONTROLS" and pending.componentType == "sink"
+        and pending.shapeType == "rect" and not pending.spritePath
+end
+
+-- A control surface's control-mode pop-up: where it is, and a button for each position.
+function _surface.controlRows(e)
+    local stateRow = { key = "elementControlSurface", label = "POSITION", target = "derived", value = (_surface.text(e):gsub("\n", " ")) }
+    local rows = { stateRow }
+    if e.movedBy then
+        rows[2] = { key = "elementControlSurfaceColumn", label = "MOVED BY", target = "derived", value = e.movedBy }
+        return rows
+    end
+    for i, name in ipairs(_surface.names(e)) do
+        rows[i + 1] = { key = "elementControlSurface" .. i, choices = { name }, onChange = function()
+            if not e.surfaceHasForce then
+                stateRow.value = "NO FORCE"
+                return false
+            end
+            _surface.setPosition(e, i - 1)
+            _bellcrank.follow(e)
+            _requestSchematicSave()
+        end }
+    end
+    return rows
 end
 
 -- A fire detector's control-mode pop-up: what it senses, and one button that
@@ -13729,6 +14180,7 @@ end
 function schematicElementCenterText(canvasName, elementId)
     local canvas = _findSchematicCanvas()
     local entity = canvas and _findSourceEntity(canvas, elementId)
+    if entity and _surface.isSurface(entity) then return _surface.text(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     return _tankCenterText(entity, schematicElementSensedVoltage(canvasName, elementId),
         _currentMedium().magnitudeUnit or "PSI")
@@ -13929,6 +14381,17 @@ function _elementControlRows(canvasName, elementId)
     if entity and _cabin.isController(entity) then return _cabin.controlRows(canvas, entity) end
     if entity and _cabinTemp.isController(entity) then return _cabinTemp.controlRows(canvas, entity) end
     if entity and _thermalDisc.isDisc(entity) then return _thermalDisc.controlRows(entity) end
+    if entity and _surface.isSurface(entity) then return _surface.controlRows(entity) end
+    if entity and _column.isColumn(entity) then
+        return {
+            canNudge = function(dx, dy) return _column.canPress(entity, dx, dy) end,
+            nudge = function(dx, dy)
+                _column.press(canvas, entity, dx, dy)
+                _applySolvedColorsToCurrentCombination()
+                _requestSchematicSave()
+            end,
+        }
+    end
     if entity and (_fireDetector.isDetector(entity) or _iceDetector.isDetector(entity)) then return _fireDetector.controlRows(entity) end
     if not entity or not _holdsFluid(canvas, entity) then return nil end
     local capacity = tonumber(entity.tankMaxCapacity)
@@ -13987,6 +14450,11 @@ function schematicElementPlacementExtraRows(canvasName, componentType, pending)
         for _, r in ipairs(_cabin.limitRows(nil)) do table.insert(rows, r) end
     end
     if pending and pending.spritePath == _relief.BODY then table.insert(rows, _relief.psiRow(nil)) end
+    if pending and _surface.isPending(pending) then
+        local original = canvas and pending.mirrorOfId and _findSourceEntity(canvas, pending.mirrorOfId)
+        for _, r in ipairs(_surface.rows(original, original ~= nil)) do table.insert(rows, r) end
+    end
+    if pending and _bellcrank.linkOf(pending) then table.insert(rows, _bellcrank.row(pending)) end
     if pending and _windshieldHeat.panes(pending) then table.insert(rows, _windshieldHeat.row(pending)) end
     return rows
 end
@@ -14088,6 +14556,10 @@ function schematicElementPropertiesExtraRows(canvasName, elementId)
         for _, r in ipairs(_cabin.limitRows(entity)) do table.insert(rows, r) end
     end
     if _relief.isRelief(entity) then table.insert(rows, _relief.psiRow(entity)) end
+    if _surface.isSurface(entity) then
+        for _, r in ipairs(_surface.rows(entity)) do table.insert(rows, r) end
+    end
+    if _bellcrank.linkOf(entity) then table.insert(rows, _bellcrank.row(entity)) end
     if _windshieldHeat.panes(entity) then table.insert(rows, _windshieldHeat.row(entity)) end
     if _fireLight.linkKind(entity) then
         for _, r in ipairs(_fireLight.linkRows(canvas, entity)) do table.insert(rows, r) end
@@ -14128,6 +14600,14 @@ function schematicElementPropertiesRowSaved(canvasName, elementId, row)
     local entity = canvas and _findSourceEntity(canvas, elementId)
     if row.target == "windshieldPanes" then
         if entity then _windshieldHeat.setPanes(entity, row.value) end
+        return
+    end
+    if row.target == "bellcrankLink" then
+        if entity then _bellcrank.setLink(entity, row.value) end
+        return
+    end
+    if row.target == "surfacePositions" then
+        if entity then _surface.setCount(entity, row.value) end
         return
     end
     if row.target == "fireLink" then
@@ -15527,6 +16007,284 @@ local function _reshapeTestSetup(canvasName)
     end
 end
 
+-- A connector's pair of lines moves only while a sink it feeds is moving: not the branch to
+-- one at rest, not a dead one. Fluid always goes toward the sink; a cable goes back with it.
+function schematicConnectorRunTest()
+    local function sink(id) return { id = id, componentType = "sink", travel = 0 } end
+    local a, b = sink("a"), sink("b")
+    local function wire(id, from, to, kind) return { id = id, fromElementId = from, toElementId = to, connectorKind = kind } end
+    -- The column feeds a gate, and past it both sinks; the line to b was drawn from b.
+    local wires = { wire("trunk", "col", "gate", "CABLE"), wire("toA", "gate", "a", "HYDRAULIC LINE"), wire("toB", "b", "gate", "CABLE") }
+    local canvas = { mode = "control", connectorKinds = _FLIGHT_CONTROL_LINES, elements = { { id = "col", componentType = "source" }, a, b }, wires = wires }
+    local live = { trunk = true, toA = true, toB = true }
+    local function runs()
+        local text = ""
+        for _, w in ipairs(wires) do text = text .. gdsGui_schematic_connectorRun(canvas, w) .. " " end
+        return text
+    end
+    _feedConnectors(wires, live, {}, { { "col" } }, {})
+    if wires[1].feedDirection ~= "forward" or wires[2].feedDirection ~= "forward" or wires[3].feedDirection ~= "reverse" then return -1 end
+    if runs() ~= "0 0 0 " then return -2 end
+    a.travel = 1
+    if runs() ~= "1 1 0 " then return -3 end
+    a.travel, b.travel = 0, 1
+    _shapePoly.travelNow[a] = { value = 0 }
+    if runs() ~= "1 0 -1 " then return -4 end
+    _shapePoly.travelNow[a], _shapePoly.travelNow[b] = { value = 1 }, { value = 1 }
+    if runs() ~= "-1 1 0 " then return -5 end -- a heads back: the cable with it, the fluid still toward it
+    canvas.mode = "design"
+    if runs() ~= "0 0 0 " then return -6 end
+    canvas.mode = "control"
+    _feedConnectors(wires, { trunk = true }, {}, { { "col" } }, { gate = true })
+    _shapePoly.travelNow[a] = { value = 1 }
+    if wires[2].feedDirection or runs() ~= "0 0 0 " then return -7 end
+    if wires[3].feedDirection or wires[3].feedSide ~= "reverse" then return -8 end
+    return 1
+end
+
+-- HYDRAULIC's loop: a running pump draws on the reservoir and feeds the actuator and the
+-- accumulator; an actuator at rest leaves every line still and takes nothing from the
+-- reservoir, while a leak does; its rod going back pushes fluid back only along the lines
+-- that went dead.
+function schematicClosedLoopTest()
+    local function wire(id, from, to) return { id = id, fromElementId = from, toElementId = to } end
+    local act = { id = "act", componentType = "sink", spritePath = _actuator.RETRACTED }
+    local wires = { wire("suction", "res", "pump"), wire("out", "pump", "valve"), wire("toAct", "act", "valve"), wire("acc", "acc", "valve") }
+    local canvas = { mode = "control", connectorNoun = "PIPE", pipeConnectors = true, connectorKinds = _CLOSED_LOOP_LINES, wires = wires, elements = { act } }
+    local function runs()
+        local text = ""
+        for _, w in ipairs(wires) do text = text .. gdsGui_schematic_connectorRun(canvas, w) .. " " end
+        return text
+    end
+    local live = { suction = true, out = true, toAct = true, acc = true }
+    local oneWay, roots = { suction = "forward", out = "forward" }, { { "pump" }, { "res", "acc" } }
+    _actuator.updateSprites(canvas, function() return 0 end)
+    _feedConnectors(wires, live, oneWay, roots, {})
+    if wires[1].feedDirection ~= "forward" or wires[2].feedDirection ~= "forward" or wires[3].feedDirection ~= "reverse"
+       or wires[4].feedDirection ~= "reverse" then return -1 end
+    if runs() ~= "0 0 0 0 " then return -2 end
+    _actuator.updateSprites(canvas, function() return 3000 end)
+    if act.travel ~= 1 or runs() ~= "1 1 -1 0 " then return -3 end
+    -- The valve shuts with the rod out.
+    _shapePoly.travelNow[act] = { value = 1 }
+    if runs() ~= "0 0 0 0 " then return -4 end
+    _actuator.updateSprites(canvas, function() return 0 end)
+    _feedConnectors(wires, { suction = true, out = true, acc = true }, oneWay, roots, { valve = true })
+    if runs() ~= "0 0 1 0 " then return -5 end
+
+    local function drained(sinksReturn, isLeaking)
+        local tank = { tankMaxCapacity = "10", fillPercent = 50 }
+        local pipes = { { id = "p", fromElementId = "T", toElementId = "S", gravityDirection = "forward" } }
+        local graph = ModelGraph.buildGraph({ { id = "T" }, { id = "S" } }, {}, pipes, { T = "source", S = isLeaking and "path" or "sink" })
+        ModelFluid.step(ModelFluid.computeFlow(graph, pipes, {}, nil, nil, { T = tank }, sinksReturn), { T = tank }, {}, 10)
+        return tank.fillPercent < 50, pipes[1].fluidMoving
+    end
+    if not drained(nil) then return -6 end
+    local isDrained, isMoving = drained(true)
+    if isDrained or isMoving then return -7 end
+    if not drained(true, true) then return -8 end
+    for _, part in ipairs({ "Barrel", "Rod" }) do
+        if not love.filesystem.getInfo("Sprites/element_hydraulicActuator" .. part .. ".png") then return -9 end
+    end
+    return 1
+end
+
+-- A bellcrank's surfaces move together, the same way or opposite ways by its LINK, but not
+-- past an open gate; the cables on either side of an OPPOSITE one run as each is pulled.
+function schematicBellcrankTest()
+    local item = _demoCatalogItem("FLIGHT CONTROLS", "BELLCRANK")
+    if not item or not love.filesystem.getInfo(item.spritePath) then return -1 end
+    local function surface(id, count) local e = { id = id, componentType = "sink", surfaceHasForce = true } _surface.setCount(e, count) return e end
+    local left, right, crank = surface("l", 2), surface("r", 4), { id = "k", componentType = "path", spritePath = item.spritePath }
+    local function wire(id, from, to, fromPort, toPort) return { id = id, fromElementId = from, toElementId = to, fromTerminal = fromPort, toTerminal = toPort, connectorKind = "CABLE" } end
+    local wires = { wire("in", "gate", "k", 2, 1), wire("toL", "gate", "l", 2), wire("toR", "k", "r", 2) }
+    local canvas = { mode = "control", connectorKinds = _FLIGHT_CONTROL_LINES, elements = { left, right, crank }, wires = wires }
+    local function press(e, i) _surface.controlRows(e)[i + 1].onChange() end
+    if _bellcrank.row(crank).value ~= "SAME" then return -2 end
+    _bellcrank.settle(canvas, {})
+    press(left, 2)
+    if _surface.text(right) ~= "FULL" or crank.travel ~= 1 then return -3 end
+    press(right, 2)
+    if math.abs(left.travel - 1 / 3) > 1e-9 or _surface.text(left) ~= "UP\n33%" then return -4 end
+    press(left, 1)
+    _bellcrank.setLink(crank, "OPPOSITE")
+    _bellcrank.settle(canvas, {})
+    if _surface.text(left) ~= "UP" or _surface.text(right) ~= "FULL" or crank.terminals[2].y <= 0 or crank.terminals == _bellcrank.TERMINALS.OPPOSITE then return -5 end
+    for _, e in ipairs({ left, right }) do _shapePoly.travelNow[e] = { value = e.travel } end
+    press(left, 2)
+    if _surface.text(right) ~= "UP" then return -6 end
+    _feedConnectors(wires, { ["in"] = true, toL = true, toR = true }, {}, { { "col" }, { "gate" } }, {})
+    local runs = {}
+    for i, w in ipairs(wires) do runs[i] = gdsGui_schematic_connectorRun(canvas, w) end
+    if runs[1] ~= 1 or runs[2] ~= 1 or runs[3] ~= -1 then return -7 end
+    _bellcrank.settle(canvas, { gate = true })
+    press(left, 1)
+    if _surface.text(right) ~= "UP" or _bellcrank.groupOf[left] then return -8 end
+    for _, body in pairs(_bellcrank.BODY) do
+        for _, part in ipairs({ "Mount", "Gap", "Lever" }) do
+            if not love.filesystem.getInfo((body:gsub("%.png$", part .. ".png"))) then return -9 end
+        end
+    end
+    return 1
+end
+
+-- A plain box column gets its artwork; its arrows move it a fifth at a time to its stops,
+-- and the surfaces it reaches with it, by what each moves as; a copilot's follows.
+function schematicControlColumnTest()
+    local item = _demoCatalogItem("FLIGHT CONTROLS", "CONTROL COLUMN")
+    if not item or item.spritePath ~= _column.BODY then return -1 end
+    for _, part in ipairs({ "", "Base", "ShaftGap", "Shaft", "WheelGap", "Wheel", "Buttons" }) do
+        if not love.filesystem.getInfo((_column.BODY:gsub("%.png$", part .. ".png"))) then return -2 end
+    end
+    local old = { id = "CONTROL COLUMN_1", shapeType = "rect", componentType = "source", x = 0.5, y = 0.5, w = 0.02, h = 0.03 }
+    for _ = 1, 2 do _convertLegacySchematicSystem({ systemType = "FLIGHT CONTROLS", wires = {}, controls = {}, elements = { old } }, function() end) end
+    if not _column.isColumn(old) or #old.terminals ~= 3 or math.abs(old.w - 0.06) > 1e-9 or math.abs(old.h - 0.06) > 1e-9 then return -3 end
+    local function surface(id, role, count) local e = { id = id, componentType = "sink", surfaceRole = role } _surface.setCount(e, count or 2) return e end
+    local function column(id) return { id = id, label = id, componentType = "source", spritePath = _column.BODY } end
+    local pilot, copilot = column("p"), column("c")
+    local up, left, right, flap, cut = surface("e"), surface("l", "L AILERON"), surface("r", "R AILERON"), surface("f", nil, 4), surface("x")
+    local crank = { id = "k", componentType = "path", spritePath = item.spritePath }
+    _bellcrank.setLink(crank, "OPPOSITE")
+    local function wire(from, to, fromPort, toPort) return { fromElementId = from, toElementId = to, fromTerminal = fromPort, toTerminal = toPort } end
+    local canvas = { elements = { pilot, copilot, up, left, right, flap, cut, crank },
+        wires = { wire("p", "bus"), wire("bus", "e"), wire("bus", "l"), wire("bus", "f"), wire("bus", "k", nil, 1), wire("k", "r", 2) } }
+    local both, fed = { p = true, c = true }, {}
+    for _, id in ipairs({ "e", "l", "r", "f", "k" }) do fed[id] = both end
+    local function settle()
+        _bellcrank.settle(canvas, { p = true, c = true })
+        _column.settle(canvas, fed)
+    end
+    local function press(dx, dy, times) for _ = 1, times do _column.press(canvas, pilot, dx, dy) end settle() end
+    local function is(e, travel) return math.abs(e.travel - travel) < 1e-9 end
+    settle()
+    if _surface.text(up) ~= "NEUTRAL" or not is(left, 0.5) or not is(right, 0.5) or flap.travel ~= 0 or cut.travel ~= 0 then return -4 end
+    press(0, -1, 2) -- pushed: only the elevator, down
+    if pilot.yokePitch ~= 2 or not is(up, 0.7) or _surface.text(up) ~= "DOWN\n40%" or not is(left, 0.5) then return -5 end
+    press(0, 1, 9) -- pulled to its stop
+    if pilot.yokePitch ~= -5 or _surface.text(up) ~= "UP" or _column.canPress(pilot, 0, 1) or not _column.canPress(pilot, 1, 0) then return -6 end
+    press(1, 0, 1) -- turned right: left aileron down, right one and the bellcrank with it
+    if not is(left, 0.6) or not is(right, 0.4) or not is(crank, 0.6) or not is(up, 0) then return -7 end
+    if copilot.yokePitch ~= -5 or copilot.yokeRoll ~= 1 or flap.travel ~= 0 or cut.travel ~= 0 then return -8 end
+    if #_surface.controlRows(up) ~= 2 or #_surface.controlRows(cut) ~= 3 or _surface.controlRows(up)[2].value ~= "p" then return -9 end
+    fed.e = nil -- its cable cut: it stays put
+    press(0, -1, 3)
+    if not is(up, 0) or up.movedBy then return -10 end
+    -- Its arrows on the canvas: one press each, and none taken past the end.
+    local shown = { x = 0, y = 0, w = 400, h = 400, zoom = 1, panX = 0, panY = 0, contentW = 400, contentH = 400, mode = "control", elements = { old } }
+    local pressed = {}
+    shown.nudge = { element = old, can = function(dx) return dx ~= -1 end, press = function(dx, dy) pressed[#pressed + 1] = dx .. "," .. dy end }
+    for _, way in ipairs(_nudge.WAYS) do
+        local x, y = _nudge.spot(shown, shown.nudge, way)
+        if not _nudge.pressAt(shown, x, y) then return -11 end
+    end
+    if table.concat(pressed, " ") ~= "0,-1 1,0 0,1" or _nudge.pressAt(shown, 1, 399) then return -12 end
+    shown.mode = "design"
+    if _nudge.current(shown) or shown.nudge then return -13 end
+    return 1
+end
+
+-- A control surface saved as a circle becomes a 2-position rectangle once; its pop-up
+-- moves it only with force on it; going to 4 positions keeps it where it was; and its
+-- outline can be redrawn.
+function schematicControlSurfaceTest()
+    local item = _demoCatalogItem("FLIGHT CONTROLS", "CONTROL SURFACE")
+    if not item or not item.reshapable or item.shapeType ~= "rect" then return -1 end
+    local e = { id = "s", shapeType = "circle", componentType = "sink", x = 0.4, y = 0.4, w = 0.02, h = 0.02 }
+    local sys = { systemType = "FLIGHT CONTROLS", wires = {}, controls = {}, elements = { e } }
+    for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
+    if e.shapeType ~= "rect" or math.abs(e.w - 0.06) > 1e-9 or math.abs(e.h - 0.03) > 1e-9 or _surface.text(e) ~= "UP" then return -2 end
+    local function press(i) return _surface.controlRows(e)[i + 1].onChange() end
+    _surface.sense(sys, {})
+    if press(2) ~= false or e.travel ~= 0 then return -3 end
+    _surface.sense(sys, { s = { src = true } })
+    press(2)
+    if _surface.text(e) ~= "DOWN" or e.travel ~= 1 then return -4 end
+    _surface.setCount(e, "4")
+    if _surface.text(e) ~= "FULL" or #_surface.controlRows(e) ~= 5 or _surface.rows(e)[1].value ~= "4" then return -5 end
+    press(2)
+    if _surface.text(e) ~= "1" or math.abs(e.travel - 1 / 3) > 1e-9 then return -6 end
+    _surface.setCount(e, "2")
+    if _surface.text(e) ~= "UP" then return -7 end
+    e.travel = 0
+    _shapePoly.travelNow[e] = nil
+    _shapePoly.easedTravel(e, 0)
+    e.travel = 1
+    local half = _shapePoly.easedTravel(e, 0.5)
+    if half <= 0 or half >= 1 or _shapePoly.easedTravel(e, 10) ~= 1 then return -8 end
+    if not _shapePoly.allowed({ reshapableKind = { { shapeType = item.shapeType, componentType = item.componentType } } }, e) then return -9 end
+    -- Hinged along the top until told otherwise; a side is its real edge, slanted or not,
+    -- whichever way round the outline is listed; a mirror image swaps left and right.
+    if e.hingeSide ~= "TOP" then return -12 end
+    e.hingeSide = "LEFT"
+    if _surface.rows(e)[2].value ~= "LEFT" or _surface.rows(e, true)[2].value ~= "RIGHT" then return -13 end
+    for _, points in ipairs({ { 0, 3, 4, 0, 4, 6, 0, 6 }, { 0, 6, 4, 6, 4, 0, 0, 3 } }) do
+        local p = _shapePoly.parse(points)
+        local x, y, angle, length = _shapePoly.hingeFrame(p, 40, 60, "TOP")
+        if math.abs(x) > 1e-6 or math.abs(y + 15) > 1e-6 or math.abs(length - 50) > 1e-6 or math.abs(angle - math.atan2(-30, 40)) > 1e-6 then return -14 end
+        local _, bottomY, _, _, depth = _shapePoly.hingeFrame(p, 40, 60, "BOTTOM")
+        if math.abs(bottomY - 30) > 1e-6 or math.abs(depth - 60) > 1e-6 then return -15 end
+    end
+    -- Only FLIGHT CONTROLS' own rectangle sink asks for POSITIONS as it's placed.
+    local pending = { componentType = "sink", shapeType = "rect" }
+    if _surface.isPending(pending) ~= (_currentMedium().name == "FLIGHT CONTROLS") then return -11 end
+    for _, other in ipairs(_buildDemoCatalogSystem({ system = "FLIGHT CONTROLS" }).elements) do
+        if other.id == "CONTROL SURFACE_1" and _surface.isSurface(other) then return 1 end
+    end
+    return -10
+end
+
+-- FLIGHT CONTROLS' two kinds of line: ADD CONNECTOR asks which, the line drawn next is
+-- that one, its menu changes it and undo puts it back; one with none is a cable. Elsewhere
+-- nothing asks.
+function schematicConnectorKindsTest()
+    local canvas, _, restore = _reshapeTestSetup("unitTestCanvasKinds")
+    local result = 1
+    local function px(units) return canvas.x + canvas.panX + units * canvas.zoom, canvas.y + canvas.panY + units * canvas.zoom end
+    gdsGui_schematic_addElement(canvas.name, "other", "rect", 24 / canvas.contentW, 24 / canvas.contentH,
+        6 / canvas.contentW, 6 / canvas.contentH, "O")
+    local function draw(option, kind)
+        canvas._elementEditTargetId = "tank"
+        gdsGui_schematic_internal_onElementEditChosen(canvas.name, nil, option)
+        local asked = canvas.menu ~= nil
+        canvas.menu = nil
+        if kind then gdsGui_schematic_internal_onConnectorKindChosen(canvas.name, nil, kind) end
+        local x1, y1 = px(3)
+        local x2, y2 = px(27)
+        gdsGui_schematic_pressed("t", x1, y1)
+        gdsGui_schematic_moved("t", x2, y2, x2 - x1, y2 - y1)
+        gdsGui_schematic_released("t", x2, y2)
+        return asked, canvas.wires[#canvas.wires]
+    end
+    local asked, plain = draw("ADD WIRE")
+    if asked or not plain or plain.connectorKind then result = -1 end
+
+    gdsGui_schematic_setConnectorKinds(canvas.name, _FLIGHT_CONTROL_LINES)
+    local asked2, line = draw("ADD CONNECTOR", "HYDRAULIC LINE")
+    if not asked2 or #canvas.wires ~= 2 or line.connectorKind ~= "HYDRAULIC LINE" then result = -2 end
+    local _, cable = draw("ADD CONNECTOR", "CABLE")
+    if #canvas.wires ~= 3 or cable.connectorKind ~= "CABLE" then result = -3 end
+
+    local function offered(w)
+        gdsGui_schematic_openWireEditMenu(canvas.name, w.id)
+        local text = table.concat(canvas.menu.options, ",")
+        canvas.menu = nil
+        return text
+    end
+    if not offered(plain):find("CHANGE TO HYDRAULIC LINE", 1, true) or offered(plain):find("CHANGE TO CABLE", 1, true)
+       or not offered(line):find("CHANGE TO CABLE", 1, true) then result = -4 end
+    canvas._wireEditTargetId = line.id
+    gdsGui_schematic_internal_onWireEditChosen(canvas.name, nil, "CHANGE TO CABLE")
+    if canvas.wires[2].connectorKind ~= "CABLE" then result = -5 end
+    gdsGui_schematic_undo(canvas.name)
+    if canvas.wires[2].connectorKind ~= "HYDRAULIC LINE" then result = -6 end
+    restore()
+    for _, entry in ipairs(SCHEMATIC_CATALOG) do
+        if (entry.connectorKinds ~= nil) ~= (entry.system == "FLIGHT CONTROLS") then return -7 end
+    end
+    if not love.filesystem.getInfo(_FLIGHT_CONTROL_LINES[1].bendSprite) then return -8 end
+    return result
+end
+
 -- EDIT PATH: dragging a "+" puts a bend point where it's dropped, snapped to the
 -- grid, and the route runs through it; tapping a point removes it, undo puts it
 -- back, tapping away finishes, and RESET PATH goes back to the automatic route.
@@ -16365,7 +17123,9 @@ function demoAircraftCircuitsTest()
         local hasIceDetector = _DEMO_CIRCUITS[sys.systemType].iceDetector ~= nil
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
             or (hasIceDetector and 4 or hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- plus a cabin temp controller, or an ice detector and its light
+            + (_DEMO_CIRCUITS[sys.systemType].link and 2 or 0) -- a bellcrank's second surface, and an elevator
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
+               + #(_DEMO_CIRCUITS[sys.systemType].servoSpots or {})
            or #sys.wires ~= numElements - (hasIceDetector and 2 or (isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
@@ -16383,7 +17143,7 @@ function demoAircraftCircuitsTest()
             elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
         if not source.voltage or not source.poweredColor or hasGauge ~= (gauge ~= nil) then return -150 - i end
-        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches + 1 or 1) then return -200 - i end
+        if types[source.id] ~= "source" or types[gate.id] ~= "gate" or #sinks ~= (branches and #branches + 1 or _DEMO_CIRCUITS[sys.systemType].link and 3 or 1) then return -200 - i end
         local positions = {}
         positions[gate.id] = { x = gate.x, y = gate.y }
         for _, e in ipairs(sys.elements) do positions[e.id] = { x = e.x, y = e.y } end
@@ -17179,7 +17939,8 @@ function schematicKnobArtTest(systemType, label)
         if c.id == label .. "_1" then demo = c end
     end
     if not demo or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
-    for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK, _pitotHeat.HOT, _pitotHeat.GLOW }) do
+    for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK, _pitotHeat.HOT, _pitotHeat.GLOW,
+        _autopilotServo.SWING.plate, _autopilotServo.SWING.gap, _autopilotServo.SWING.arm, _autopilotServo.SWING.rod }) do
         if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
@@ -19200,6 +19961,41 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicPitotHeat_convertsToTube",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"ICE AND RAIN PROTECTION", "PITOT HEAT"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicConnectorRun_onlyWhileSinkMoves",
+        ["funcName"]={"schematicConnectorRunTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicClosedLoop_hydraulic",
+        ["funcName"]={"schematicClosedLoopTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicBellcrank_linksSurfaces",
+        ["funcName"]={"schematicBellcrankTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicControlColumn_movesSurfaces",
+        ["funcName"]={"schematicControlColumnTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicControlSurface_positionsAndReshape",
+        ["funcName"]={"schematicControlSurfaceTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicConnectorKinds_cableAndHydraulicLine",
+        ["funcName"]={"schematicConnectorKindsTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicAutopilotServo_convertsToServo",
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"FLIGHT CONTROLS", "AUTOPILOT SERVO"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicWindshieldHeat_panesAndFullWidth",

@@ -39,6 +39,10 @@
 -- feeding the pump. Only a driven ejector moves fluid into another tank. To gravity
 -- it is an open check valve, suction port included, so a gravity-marked run through
 -- it still drains its suction tank to a sink or an open line end, pump or not.
+--
+-- In a closed loop (computeFlow's sinksReturn) a sink sends back all it takes, so it
+-- doesn't drain a store and nothing here moves fluid toward it: only a leak or a store
+-- with room does. The caller shows the round trip while a sink is working.
 
 -- Gallons a second: about 6 gallons a minute, a half-inch line draining under
 -- gravity alone. One rate per store, however many routes lead away from it.
@@ -122,12 +126,12 @@ end
 
 -- Whatever among `reached` can take more, other than the suppliers
 -- themselves -- same hoist as _suppliersIn above, for the same reason.
-local function _receiversIn(graph, stores, conducting, pipesOnNode, reached, supplierSet)
+local function _receiversIn(graph, stores, conducting, pipesOnNode, reached, supplierSet, sinksReturn)
     local receivers, leakReceivers = {}, {}
     for id in pairs(reached) do
         local node = graph.nodes[id]
         if not supplierSet[id] then
-            local accepts, isLeak = node.role == "sink", false
+            local accepts, isLeak = node.role == "sink" and not sinksReturn, false
             if stores and stores[id] then
                 local store, capacity, gallons = _storeState(stores, id)
                 accepts = not store or gallons < capacity
@@ -369,7 +373,7 @@ local function _pipesOnNode(graph)
     return pipesOnNode
 end
 
-local function computeFlow(graph, wires, conducting, offSources, pressures, stores)
+local function computeFlow(graph, wires, conducting, offSources, pressures, stores, sinksReturn)
     local edgeById = {}
     for _, e in ipairs(graph.edges) do edgeById[e.id] = e end
     local pipesOnNode = _pipesOnNode(graph)
@@ -437,7 +441,7 @@ local function computeFlow(graph, wires, conducting, offSources, pressures, stor
     local leadsOut, nodeLeadsOut, leakNodes, queue, head = {}, {}, {}, {}, 1
     for id in pairs(incoming) do
         local node = graph.nodes[id]
-        if node.role == "sink" or _storeHasRoom(stores, id) then
+        if (node.role == "sink" and not sinksReturn) or _storeHasRoom(stores, id) then
             nodeLeadsOut[id] = true
             table.insert(queue, id)
         elseif _conducts(node, conducting) and pipesOnNode[id] == 1 then
@@ -639,7 +643,7 @@ local function computeFlow(graph, wires, conducting, offSources, pressures, stor
         receivingStores = receivingStores, leakingWires = leakingWires, reachedSink = reachedSink,
         wetWires = wetWires, conducting = conducting,
         pipesOnNode = pipesOnNode, pumps = pumps, downstream = downstream, upstream = upstream, passes = passes,
-        reversed = reversed }
+        reversed = reversed, sinksReturn = sinksReturn }
 end
 
 -- Runs every pump for dt seconds, changing the fill of the stores it moves fluid
@@ -661,7 +665,7 @@ local function _stepPumps(flow, stores, dt)
     -- comment and _resolveContention).
     local function suppliersIn(reached) return _suppliersIn(stores, reached) end
     local function receiversIn(reached, supplierSet)
-        return _receiversIn(graph, stores, flow.conducting, flow.pipesOnNode, reached, supplierSet)
+        return _receiversIn(graph, stores, flow.conducting, flow.pipesOnNode, reached, supplierSet, flow.sinksReturn)
     end
 
     -- The pipe(s) directly feeding a leaking receiver, among the ones allowed

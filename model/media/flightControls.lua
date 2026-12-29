@@ -5,8 +5,11 @@
 -- follows. Registered under the exact "FLIGHT CONTROLS" systemType string
 -- SCHEMATIC_CATALOG/SYSTEM_THUMBNAILS already use in main.lua.
 --
+-- Its lines are cables or hydraulic lines (main.lua's _FLIGHT_CONTROL_LINES), which
+-- differ only in looks: both carry FORCE.
+--
 -- No pipeConnectors on this system's own SCHEMATIC_CATALOG entry -- a
--- control column/cable run/servo/surface signal chain is a plain WIRE
+-- control column/cable/servo/surface signal chain is a plain WIRE
 -- network, the same shape ELECTRICAL itself uses, not a PIPE/DUCT carrying
 -- a fluid/gas -- so, like ELECTRICAL, this medium has no flow/wave table at
 -- all (those are schematic_gdsGuiLib.lua's _pipes.* dash/shimmer draw

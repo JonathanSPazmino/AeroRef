@@ -40,6 +40,8 @@ local HYDRAULIC = {
     -- FUEL's own flow table, reading as a high-pressure, fast-moving fluid
     -- rather than fuel's slower, more viscous flow.
     flow = { kind = "dash", speedPxPerSec = 40, dashPx = 5 },
+    -- Every line is a supply and its return, so what an actuator takes comes back.
+    isClosedLoop = true,
 }
 
 Registry.register(HYDRAULIC.name, HYDRAULIC)

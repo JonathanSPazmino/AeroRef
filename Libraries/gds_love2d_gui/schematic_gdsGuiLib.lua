@@ -1506,6 +1506,109 @@ function _shapePoly.drawLevel(canvas, e, drawBody, r, g, b, a)
     end, 0)
 end
 
+-- An element that travels between positions (e.travel, set by the app: 0 to 1, how far
+-- it's moved) about a hinged side (e.hingeSide: TOP, RIGHT, BOTTOM or LEFT, before it's
+-- turned): two hinges on that side, and a band over that much of its body from the free
+-- edge toward them. It eases to a new travel at TRAVEL_RATE a second.
+_shapePoly.TRAVEL_RATE = 0.3
+_shapePoly.TRAVEL_COLOR = { 0.20, 0.85, 0.35 }
+_shapePoly.travelNow = setmetatable({}, { __mode = "k" }) -- element -> { value, time }; never saved
+function _shapePoly.easedTravel(e, now)
+    local state = _shapePoly.travelNow[e]
+    if not state then
+        state = { value = e.travel }
+        _shapePoly.travelNow[e] = state
+    end
+    local step = _shapePoly.TRAVEL_RATE * math.max(0, now - (state.time or now))
+    state.value = state.value + math.max(-step, math.min(step, e.travel - state.value))
+    state.time = now
+    return state.value
+end
+
+-- The edge a side stands for: of the outline's edges, the one that faces that way most,
+-- the longer counting more. ew, eh is the element's size, its center at 0,0. Returns the
+-- edge's middle, the angle that turns a frame there to run along it with the body on +y,
+-- its length, and how deep the body goes from it.
+_shapePoly.SIDES = { TOP = { 0, -1 }, RIGHT = { 1, 0 }, BOTTOM = { 0, 1 }, LEFT = { -1, 0 } }
+function _shapePoly.hingeFrame(p, ew, eh, side)
+    local want = _shapePoly.SIDES[side] or _shapePoly.SIDES.TOP
+    local cw, ch = ew / p.cols, eh / p.rows
+    local winding = 0
+    for _, edge in ipairs(p.edges) do winding = winding + edge[1] * edge[4] - edge[3] * edge[2] end
+    local best, x1, y1, x2, y2
+    for _, edge in ipairs(p.edges) do
+        local ax, ay, bx, by = edge[1] * cw, edge[2] * ch, edge[3] * cw, edge[4] * ch
+        if winding < 0 then ax, ay, bx, by = bx, by, ax, ay end
+        local score = (by - ay) * want[1] - (bx - ax) * want[2]
+        if not best or score > best then best, x1, y1, x2, y2 = score, ax, ay, bx, by end
+    end
+    local length = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+    local depth = 0
+    for _, corner in ipairs(p.corners) do
+        depth = math.max(depth, ((x2 - x1) * (corner.r * ch - y1) - (y2 - y1) * (corner.c * cw - x1)) / length)
+    end
+    return (x1 + x2) / 2 - ew / 2, (y1 + y2) / 2 - eh / 2, math.atan2(y2 - y1, x2 - x1), length, depth
+end
+
+-- One hinge, its pin along x: a leaf on each side of a barrel of three knuckles.
+function _shapePoly.drawHinge(x, size)
+    local barrel, rim = size * 0.34, size * 0.045
+    -- A dark plate with a lighter one inside it: a rim that keeps to scale, as a line's 1px wouldn't.
+    local function plate(px, py, w, h, shade)
+        love.graphics.setColor(0.05, 0.05, 0.05, 1)
+        love.graphics.rectangle("fill", px, py, w, h, barrel * 0.25)
+        love.graphics.setColor(shade, shade, shade, 1)
+        love.graphics.rectangle("fill", px + rim, py + rim, w - rim * 2, h - rim * 2, barrel * 0.2)
+    end
+    plate(x - size * 0.4, -size * 0.5, size * 0.8, size * 0.5, 0.42)
+    plate(x - size * 0.4, 0, size * 0.8, size * 0.62, 0.42)
+    love.graphics.setColor(0.05, 0.05, 0.05, 1)
+    love.graphics.circle("fill", x - size * 0.2, size * 0.4, size * 0.07)
+    love.graphics.circle("fill", x + size * 0.2, size * 0.4, size * 0.07)
+    for i = 0, 2 do plate(x - size / 2 + i * size / 3, -barrel / 2, size / 3, barrel, 0.78) end
+end
+
+function _shapePoly.drawTravel(canvas, e)
+    local travel = _shapePoly.easedTravel(e, love.timer.getTime())
+    local ex, ey, ew, eh = _elementPixelRect(canvas, e)
+    local p = _shapePoly.parse(_shapePoly.pointsOf(canvas, e))
+    local cw, ch = ew / p.cols, eh / p.rows
+    local hingeX, hingeY, angle, length, depth = _shapePoly.hingeFrame(p, ew, eh, e.hingeSide)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    if travel > 0 then
+        local function fillBody()
+            for _, tri in ipairs(p.triangles) do
+                love.graphics.polygon("fill", tri[1] * cw - ew / 2, tri[2] * ch - eh / 2, tri[3] * cw - ew / 2, tri[4] * ch - eh / 2,
+                    tri[5] * cw - ew / 2, tri[6] * ch - eh / 2)
+            end
+        end
+        local color, reach = _shapePoly.TRAVEL_COLOR, ew + eh
+        _shapePoly._stencilMask(fillBody, 1)
+        gdsGui_general_stencilTest("gequal", 1)
+        love.graphics.setColor(color[1], color[2], color[3], 1)
+        love.graphics.push()
+        love.graphics.translate(hingeX, hingeY)
+        love.graphics.rotate(angle)
+        -- All the way, it also takes in any of the body that reaches past the hinge line.
+        local from = travel < 1 and depth * (1 - travel) or -reach
+        love.graphics.rectangle("fill", -reach, from, reach * 2, depth + 1 - from)
+        love.graphics.pop()
+        gdsGui_general_stencilClear()
+        _shapePoly._stencilMask(fillBody, 0)
+        love.graphics.setColor(1, 1, 1, 1)
+        _shapePoly.strokeEdges(p, ew, eh)
+    end
+    love.graphics.translate(hingeX, hingeY)
+    love.graphics.rotate(angle)
+    local size = math.min(cw * 1.7, length * 0.3, depth * 0.5)
+    _shapePoly.drawHinge(-length * 0.3, size)
+    _shapePoly.drawHinge(length * 0.3, size)
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 -- Reshape-mode affordance: a square handle on every draggable corner.
 function _shapePoly.drawHandles(canvas, e)
     local cx, cy, cw, ch, p = _shapePoly.frame(canvas, e)
@@ -1808,7 +1911,7 @@ function _shapePoly.openMirror(canvasName, canvas, e)
         1 - (e.x + e.w / 2), e.y + e.h / 2, e.w, e.h)
     if not fracX then
         gdsGui_haptics_feedback("error")
-        gdsGui_schematic_openMenu(canvasName, "NO ROOM ON THE CANVAS FOR A MIRRORED TANK.", {"OK"},
+        gdsGui_schematic_openMenu(canvasName, "NO ROOM ON THE CANVAS FOR A MIRRORED COPY.", {"OK"},
             "gdsGui_schematic_internal_onPlacementOverlapDismissed", nil)
         return
     end
@@ -1819,7 +1922,7 @@ function _shapePoly.openMirror(canvasName, canvas, e)
         canvasName = canvasName, kind = "element", shapeType = e.shapeType, componentType = e.componentType,
         newId = (e.id:gsub("_%d+$", "")) .. "_" .. canvas._placementCounter,
         label = ((e.label or e.id):gsub("_%d+$", "")),
-        header = "MIRROR OF " .. (e.label or e.id),
+        header = "MIRROR OF " .. (e.label or e.id), mirrorOfId = e.id,
         fracX = fracX, fracY = fracY, wFrac = e.w, hFrac = e.h, rotation = rotation, shapePoints = points,
         terminals = _shapePoly.mirroredPorts(e.terminals),
         defaultColor = _deepCopy(e.defaultColor), defaultPropertyKeys = propertyKeys,
@@ -2857,7 +2960,9 @@ function gdsGui_schematic_addWire(canvasName, id, fromElementId, toElementId, de
         toTerminal = toA and toA.terminals and toTerminal or nil,
         defaultColor = defaultColor or _DEFAULT_COLOR, pendingColor = nil,
         directionOverride = directionOverride, predictedColor = nil,
+        connectorKind = canvas.connectorKinds and canvas.nextConnectorKind or nil,
     })
+    canvas.nextConnectorKind = nil
     _pipes.seedLoop(canvas, canvas.wires[#canvas.wires])
 end
 
@@ -3057,6 +3162,43 @@ function gdsGui_schematic_addLinkedControl(canvasName, anchorId, terminalIndex, 
     return id
 end
 
+-- Makes an element's body sprites a machine whose moving part slides along its width as
+-- e.travel goes from 0 to 1 (see _shapePoly.easedTravel), in place of the sprites
+-- themselves. spec: { still =, moving =, fluid =, stroke =, from = }: the fixed part, the part
+-- that slides (drawn as it is at 0), and the fluid behind it, which reaches from the left
+-- to from, plus as far as it has slid; stroke and from are fractions of the width.
+_pipes.slides = {}
+function gdsGui_schematic_setSlidingSprite(spec, ...)
+    for _, path in ipairs({ ... }) do _pipes.slides[path] = spec end
+end
+
+function _pipes.slideOf(e)
+    return e.travel and _pipes.slides[e.spritePath or ""] or nil
+end
+
+-- Makes an element's body sprite a lever on a pivot, tilting from -degrees to degrees as
+-- e.travel goes from 0 to 1, in place of the sprite itself. spec: { still =, gap =,
+-- moving =, x =, y =, degrees =, rods =, rodW = }: the mount, the lever's dark outline
+-- and the lever, upright, all tinted; its pivot; and { { side =, r = }, ... }, a rod from
+-- the box's left (-1) or right (1) edge to the lever's point r above the pivot (below
+-- when negative). Sizes are fractions of the box.
+_pipes.tilts = {}
+function gdsGui_schematic_setTiltingSprite(bodySpritePath, spec)
+    _pipes.tilts[bodySpritePath] = spec
+end
+
+-- Makes an element's body sprite a control column: a shaft that slides up its base as
+-- e.yokePitch goes from -steps (pulled) to steps (pushed), and a wheel on it that turns
+-- as e.yokeRoll goes from -steps (left) to steps (right). spec: { base =, shaftGap =,
+-- shaft =, wheelGap =, wheel =, buttons =, x =, y =, slide =, degrees =, steps = }: the
+-- parts at neutral, each gap its part's dark outline, the buttons lit off neutral; the
+-- wheel's hub and the slide, as fractions of the box; and how far the wheel turns.
+_pipes.yokes = {}
+_pipes.yokeAxes = setmetatable({}, { __mode = "k" }) -- element -> its two axes' eased travel; never saved
+function gdsGui_schematic_setYokeSprite(bodySpritePath, spec)
+    _pipes.yokes[bodySpritePath] = spec
+end
+
 -- Swaps the image an element draws (see addElement's spritePath) — for app
 -- state the artwork itself shows, e.g. a relay drawn open or closed.
 function gdsGui_schematic_setElementSprite(canvasName, elementId, spritePath)
@@ -3128,6 +3270,13 @@ end
 --   pulseDepth (optional) how much of the glowSprite each pulse takes away, slowly
 --   isSparking (optional) a control's glowSprite snaps and fades instead of pulsing,
 --              and holds steady while it isn't running
+--   swing      (optional) a control's crank arm swinging as it runs and still, tilted,
+--              while it doesn't; these parts replace the body sprite, which shows it so:
+--              { plate =, gap =, arm =, rod =, x =, y =, r =, degrees =, seconds = }.
+--              plate is what's behind the arm, tinted; gap the arm's outline, cut out of the
+--              plate around it; arm upright, in its own colors, its pivot at x, y and its tip
+--              r above; rod, tinted, reaches the right edge from the tip, its eye at rodX,
+--              the middle of its height; seconds is one swing there and back
 --   isTinted   (optional) draws in its own resolved color instead of gray
 --   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
 --              behind the body while running
@@ -3426,6 +3575,7 @@ function gdsGui_schematic_cancelPlacement(canvasName)
         canvas.pendingWireFromId = nil
         canvas.pendingWirePortPick = nil
         canvas.pendingWireFromTerminal = nil
+        canvas.nextConnectorKind = nil
         canvas.pendingPort = nil
         -- Ending EDIT PATH also lets go of the connector it selected.
         if canvas.pathEdit then canvas.selectedWireId = nil end
@@ -5922,16 +6072,18 @@ function gdsGui_schematic_internal_onElementEditChosen(canvasName, index, option
         -- gdsGui_schematic_armElementPlacement's comment on why) — then
         -- arm this one, since cancelPlacement would otherwise immediately
         -- clear the very field being set on the next line.
-        gdsGui_schematic_cancelPlacement(canvasName)
-        -- More than one port (a tank's, an ejector's): ask which one first, so
-        -- the wire leaves from the port the user means (see pendingWirePortPick
-        -- in gdsGui_schematic_pressed).
-        local el = _findElement(canvas, elementId)
-        if el and el.terminals and #el.terminals >= 2 then
-            canvas.pendingWirePortPick = elementId
-        else
-            canvas.pendingWireFromId = elementId
-        end
+        _pipes.askKind(canvas, function()
+            gdsGui_schematic_cancelPlacement(canvasName)
+            -- More than one port (a tank's, an ejector's): ask which one first, so
+            -- the wire leaves from the port the user means (see pendingWirePortPick
+            -- in gdsGui_schematic_pressed).
+            local el = _findElement(canvas, elementId)
+            if el and el.terminals and #el.terminals >= 2 then
+                canvas.pendingWirePortPick = elementId
+            else
+                canvas.pendingWireFromId = elementId
+            end
+        end)
         return
     elseif optionText == "RENAME" then
         -- RENAME tapped: hand off to the rename prompt, keeping the element
@@ -6076,6 +6228,9 @@ function gdsGui_schematic_openWireEditMenu(canvasName, wireId)
     -- once it has one, goes back to the automatic route.
     local options = { "EDIT PATH" }
     if w.waypoints then table.insert(options, "RESET PATH") end
+    for _, kind in ipairs(canvas.connectorKinds or {}) do
+        if kind ~= _pipes.kindOf(canvas, w) then table.insert(options, "CHANGE TO " .. kind.name) end
+    end
     table.insert(options, "DELETE")
     gdsGui_schematic_openMenu(canvasName, gdsGui_schematic_elementPropertiesTitle(_pipes.wireNoun(canvas, w) .. ": " .. wireId), options,
         "gdsGui_schematic_internal_onWireEditChosen", "gdsGui_schematic_internal_onWireEditCancelled", #options)
@@ -6107,6 +6262,13 @@ function gdsGui_schematic_internal_onWireEditChosen(canvasName, index, optionTex
             _pushUndo(canvas)
             w.waypoints = nil
             _pipes.seedLoop(canvas, w)
+            _notifyChanged(canvas)
+        end
+    elseif optionText and optionText:find("^CHANGE TO ") then
+        local w = _findWire(canvas, wireId)
+        if w then
+            _pushUndo(canvas)
+            w.connectorKind = optionText:sub(#"CHANGE TO " + 1)
             _notifyChanged(canvas)
         end
     end
@@ -6179,8 +6341,10 @@ function gdsGui_schematic_internal_onControlEditChosen(canvasName, index, option
         -- gdsGui_schematic_internal_onElementEditChosen) — _findAnchor
         -- resolves a control id just as readily as an element id.
         canvas._controlEditTargetId = nil
-        gdsGui_schematic_cancelPlacement(canvasName)
-        canvas.pendingWireFromId = controlId
+        _pipes.askKind(canvas, function()
+            gdsGui_schematic_cancelPlacement(canvasName)
+            canvas.pendingWireFromId = controlId
+        end)
         return
     elseif index == offsetAddWire + 1 then
         -- PROPERTIES tapped: hand off to the properties grid, keeping the
@@ -6277,6 +6441,9 @@ end
 --   {label, value, slider = {min, max, unit, format}, onChange} -- set live
 --   {choices = {text}, isDestructive, onChange} -- a button; closes the sheet
 --     unless onChange returns false
+-- In place of rows the app may return { nudge = press, canNudge = can }: four arrows then
+-- stand around the element until a tap anywhere else (see _nudge), each calling
+-- press(dx, dy), with -1, 0 or 1 for each way, y down, and dimmed while can(dx, dy) is false.
 function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
@@ -6284,6 +6451,11 @@ function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     if not el or not canvas.elementControlRows then return end
     local fn = _G[canvas.elementControlRows]
     local rows = fn and fn(canvasName, elementId)
+    if rows and rows.nudge then
+        canvas.nudge = { element = el, press = rows.nudge, can = rows.canNudge }
+        _nudge.makeRoom(canvas)
+        return
+    end
     if not rows or not rows[1] then return end
     canvas._elementControlRowsTargetId = elementId
     canvas.selectedElementId = elementId
@@ -7158,6 +7330,135 @@ local function _drawElementSprite(path, ex, ey, ew, eh, r, g, b, a, rotationDeg,
     end
 end
 
+-- One sprite of a slide in its element's box, moved right by shift and shown only up to
+-- cutX, both fractions of the box's width.
+function _pipes.drawSlidPart(path, e, ex, ey, ew, eh, shift, cutX)
+    local image = _loadElementSprite(path)
+    local iw, ih = image:getDimensions()
+    _pipes.cutQuad = _pipes.cutQuad or love.graphics.newQuad(0, 0, 1, 1, 1, 1)
+    _pipes.cutQuad:setViewport(0, 0, cutX * iw, ih, iw, ih)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    love.graphics.draw(image, _pipes.cutQuad, ew * (shift - 0.5), -eh / 2, 0, ew / iw, eh / ih)
+    love.graphics.pop()
+end
+
+function _pipes.drawSlideFluid(e, ex, ey, ew, eh)
+    local slide, travel = _pipes.slideOf(e), _shapePoly.easedTravel(e, love.timer.getTime())
+    if travel > 0 then _pipes.drawSlidPart(slide.fluid, e, ex, ey, ew, eh, 0, slide.from + slide.stroke * travel) end
+end
+
+-- An element with a tilting sprite (see gdsGui_schematic_setTiltingSprite). isHalo: just its lever.
+function _pipes.drawTilt(tilt, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+    local angle = math.rad(tilt.degrees * (2 * _shapePoly.easedTravel(e, love.timer.getTime()) - 1))
+    local pivotX, pivotY = (tilt.x - 0.5) * ew, (tilt.y - 0.5) * eh
+    local function part(path, shade, turn)
+        local image = _loadElementSprite(path)
+        local iw, ih = image:getDimensions()
+        love.graphics.setColor(r * shade, g * shade, b * shade, a)
+        love.graphics.draw(image, pivotX, pivotY, turn, ew / iw, eh / ih, tilt.x * iw, tilt.y * ih)
+    end
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    if not isHalo then
+        part(tilt.still, 0.55, 0)
+        for _, rod in ipairs(tilt.rods) do
+            local tipX, tipY = pivotX + math.sin(angle) * rod.r * ew, pivotY - math.cos(angle) * rod.r * eh
+            local edgeX, w = rod.side * ew / 2, tilt.rodW * eh
+            for _, layer in ipairs({ { w * 1.5, 0.3 }, { w, 1 } }) do
+                love.graphics.setColor(r * layer[2], g * layer[2], b * layer[2], a)
+                love.graphics.rectangle("fill", math.min(tipX, edgeX), tipY - layer[1] / 2, math.abs(edgeX - tipX), layer[1])
+            end
+        end
+        part(tilt.gap, 0.2, angle)
+    end
+    part(tilt.moving, 1, angle)
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- A control column (see gdsGui_schematic_setYokeSprite). isHalo: just its moving parts.
+function _pipes.drawYoke(yoke, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+    local axes = _pipes.yokeAxes[e]
+    if not axes then
+        axes = { pitch = {}, roll = {} }
+        _pipes.yokeAxes[e] = axes
+    end
+    axes.pitch.travel = (e.yokePitch or 0) / yoke.steps
+    axes.roll.travel = (e.yokeRoll or 0) / yoke.steps
+    local now = love.timer.getTime()
+    local pitch, roll = _shapePoly.easedTravel(axes.pitch, now), _shapePoly.easedTravel(axes.roll, now)
+    local hubX, hubY = (yoke.x - 0.5) * ew, (yoke.y - 0.5) * eh
+    local function part(path, shade, slides, turn)
+        local image = _loadElementSprite(path)
+        local iw, ih = image:getDimensions()
+        love.graphics.setColor(r * shade, g * shade, b * shade, a)
+        love.graphics.draw(image, hubX, hubY - (slides and pitch * yoke.slide * eh or 0), turn or 0,
+            ew / iw, eh / ih, yoke.x * iw, yoke.y * ih)
+    end
+    local angle = math.rad(yoke.degrees * roll)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    if not isHalo then
+        part(yoke.base, 0.55)
+        part(yoke.shaftGap, 0.2, true)
+    end
+    part(yoke.shaft, 1, true)
+    if not isHalo then part(yoke.wheelGap, 0.2, true, angle) end
+    part(yoke.wheel, 1, true, angle)
+    if not isHalo then
+        if pitch ~= 0 or roll ~= 0 then r, g, b = unpack(_shapePoly.TRAVEL_COLOR) end
+        part(yoke.buttons, 1, true, angle)
+    end
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- A setRotorSprite spec's swing, in a box centered on the origin.
+function _pipes.drawSwing(swing, seconds, ew, eh, r, g, b, a)
+    if _pipes.swingShader == nil then
+        local ok, shader = pcall(love.graphics.newShader, [[
+            extern Image gap;
+            extern vec2 pivot;
+            extern vec2 turn; // cos, sin
+            vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen) {
+                vec2 d = uv - pivot;
+                vec2 p = pivot + vec2(turn.x * d.x + turn.y * d.y, turn.x * d.y - turn.y * d.x);
+                vec4 texel = Texel(tex, uv) * color;
+                texel.a *= 1.0 - Texel(gap, p).a;
+                return texel;
+            }
+        ]])
+        _pipes.swingShader = ok and shader or false
+    end
+    local angle = math.rad(swing.degrees) * math.cos(seconds * 2 * math.pi / swing.seconds)
+    local shader, previous = _pipes.swingShader, love.graphics.getShader()
+    if shader then
+        shader:send("gap", _loadElementSprite(swing.gap))
+        shader:send("pivot", { swing.x, swing.y })
+        shader:send("turn", { math.cos(angle), math.sin(angle) })
+        love.graphics.setShader(shader)
+    end
+    _drawElementSprite(swing.plate, -ew / 2, -eh / 2, ew, eh, r, g, b, a)
+    if shader then love.graphics.setShader(previous) end
+
+    local arm = _loadElementSprite(swing.arm)
+    local iw, ih = arm:getDimensions()
+    love.graphics.setColor(1, 1, 1, a)
+    love.graphics.draw(arm, (swing.x - 0.5) * ew, (swing.y - 0.5) * eh, angle, ew / iw, eh / ih, swing.x * iw, swing.y * ih)
+
+    local rod = _loadElementSprite(swing.rod)
+    iw, ih = rod:getDimensions()
+    local left = swing.x + swing.r * math.sin(angle) - swing.rodX
+    _pipes.swingQuad = _pipes.swingQuad or love.graphics.newQuad(0, 0, 1, 1, 1, 1)
+    _pipes.swingQuad:setViewport(0, 0, (1 - left) * iw, ih, iw, ih)
+    love.graphics.setColor(r, g, b, a)
+    love.graphics.draw(rod, _pipes.swingQuad, (left - 0.5) * ew, (swing.y - swing.r * math.cos(angle) - 1) * eh, 0, ew / iw, eh / ih)
+end
+
 -- The moving and lit parts of a setRotorSprite body: its halo (isUnder, before the
 -- body), else its glow and blades. A stage is a drum seen side on, so a blade
 -- at angle t sits at r * sin(t) and shows cos(t) of its depth; those facing away
@@ -7191,6 +7492,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
             r = globApp.themeIsDark == false and _pipes.WALL_GRAY_DARK or _DEFAULT_COLOR[1]
             g, b = r, r
         end
+        if spec.swing then _pipes.drawSwing(spec.swing, seconds, ew, eh, r, g, b, a) end
         for _, wheel in ipairs(spec.wheels or {}) do
             local image = _loadElementSprite(wheel.sprite)
             local iw, ih = image:getDimensions()
@@ -7567,8 +7869,14 @@ function _pipes.drawFluidUnder(canvas, kind, entity, spritePath, x, y, w, h, sig
     local fluidPath = spritePath and _pipes.controlFluidSprites[spritePath]
     fluidPath = fluidPath and entity.fluidSpritePath or fluidPath
     local topCut = _pipes.fluidTopCut(entity)
-    if not fluidPath or entity.fluidHidden or topCut >= 1 then return end
+    local slide = _pipes.slideOf(entity)
+    if not (fluidPath or slide) or entity.fluidHidden or topCut >= 1 then return end
     local function drawFluid(fr, fg, fb, fa)
+        if slide then
+            love.graphics.setColor(fr, fg, fb, fa)
+            _pipes.drawSlideFluid(entity, x, y, w, h)
+            return
+        end
         _drawElementSprite(fluidPath, x, y, w, h, fr, fg, fb, fa, entity.rotation, topCut)
     end
     local pickWire, pickSeq, pr, pg, pb, pa
@@ -7607,7 +7915,23 @@ local function _drawElement(canvas, e, signature)
     local function drawShapeWithColor(r, g, b, a, isHalo)
         local outline = isHalo and 0 or 1
         love.graphics.setColor(r, g, b, a)
-        if e.spritePath and _pipes.neutralControlSprites[e.spritePath] then
+        local slide, tilt = _pipes.slideOf(e), e.travel and _pipes.tilts[e.spritePath or ""]
+        local yoke = _pipes.yokes[e.spritePath or ""]
+        if yoke then
+            _pipes.drawYoke(yoke, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+        elseif tilt then
+            _pipes.drawTilt(tilt, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+        elseif slide then
+            if isHalo then
+                _pipes.drawSlideFluid(e, ex, ey, ew, eh)
+            else
+                local gray = _pipes.wallGray()
+                love.graphics.setColor(gray, gray, gray, a)
+                _pipes.drawSlidPart(slide.still, e, ex, ey, ew, eh, 0, 1)
+                _pipes.drawSlidPart(slide.moving, e, ex, ey, ew, eh, slide.stroke * _shapePoly.easedTravel(e, love.timer.getTime()), 1)
+            end
+            love.graphics.setColor(1, 1, 1, 1)
+        elseif e.spritePath and _pipes.neutralControlSprites[e.spritePath] then
             -- Pipe-wall gray whatever the flow; only the fluid inside glows.
             local path, topCut = e.spritePath, nil
             if isHalo then
@@ -7716,6 +8040,7 @@ local function _drawElement(canvas, e, signature)
     -- the shape's own push/rotate block above, so "below the box" means
     -- below the box as it actually sits rotated).
     local fex, fey, few, feh = _elementFootprintRect(canvas, e)
+    if e.hingeSide then _shapePoly.drawTravel(canvas, e) end
     _shapePoly.drawCenterText(canvas, e)
     _shapePoly.drawPorts(canvas, e, signature)
     -- Flagged by gdsGui_schematic_moved's "element"/"control" dragKind
@@ -8424,9 +8749,10 @@ end
 
 -- The radius a pipe's bends are drawn at on this canvas, or nil for plain wires,
 -- which keep their square schematic corners.
-function _pipes.bendRadius(canvas)
+-- plan (optional): a pair's bends are wider, making room for both lines and a pulley.
+function _pipes.bendRadius(canvas, plan)
     local widths = _pipes.widths(canvas)
-    return widths and widths.pipe * _pipes.BEND_RADIUS_MULT
+    return widths and widths.pipe * (plan and plan.isPair and _pipes.PAIR.BEND_RADIUS or _pipes.BEND_RADIUS_MULT)
 end
 
 -- How many straight pieces a bend of radius r sweeping `sweep` radians needs at
@@ -8508,6 +8834,72 @@ function gdsGui_schematic_setPipeConnectors(canvasName, noun, name)
     canvas.pipeConnectors = noun ~= nil
     canvas.connectorNoun = noun
     canvas.connectorName = name
+    canvas.connectorKinds = nil
+end
+
+-- For a canvas whose connectors come in more than one kind, each with its own look;
+-- call after setPipeConnectors, which clears it. kinds: { { name =, isCable =,
+-- liveColor = }, ... } or nil. A connector's own is w.connectorKind, a kind's name;
+-- without one it's the first. Each is drawn as a
+-- pair, a supply line and its return (see _pipes.drawPair): twisted cables if isCable,
+-- otherwise pipes. bendSprite (optional) is a pulley, seen face on, that it runs round at
+-- each bend, turning as the cable slides. liveColor (optional): what a live but white one
+-- shows instead. scale (optional): how big the pair is, 1 if left out. Kinds carry the
+-- same thing, so any may join any two items. An app whose only connector is such a pair
+-- gives just one, and nobody's asked which to draw.
+function gdsGui_schematic_setConnectorKinds(canvasName, kinds)
+    local canvas = _findCanvas(canvasName)
+    if not canvas then return end
+    canvas.connectorKinds = kinds
+    if kinds then canvas.pipeConnectors = true end
+end
+
+-- The kind the next connector drawn gets.
+function gdsGui_schematic_setNextConnectorKind(canvasName, name)
+    local canvas = _findCanvas(canvasName)
+    if canvas then canvas.nextConnectorKind = name end
+end
+
+function _pipes.kindOf(canvas, w)
+    if not canvas.connectorKinds then return nil end
+    for _, kind in ipairs(canvas.connectorKinds) do
+        if kind.name == w.connectorKind then return kind end
+    end
+    return canvas.connectorKinds[1]
+end
+
+-- Asks which kind to draw, then carries on with arm(); straight on if there's only one.
+function _pipes.askKind(canvas, arm)
+    if not canvas.connectorKinds or #canvas.connectorKinds < 2 then arm() return end
+    local names = {}
+    for i, kind in ipairs(canvas.connectorKinds) do names[i] = kind.name end
+    canvas._armAfterKind = arm
+    gdsGui_schematic_openMenu(canvas.name, "ADD:", names, "gdsGui_schematic_internal_onConnectorKindChosen",
+        "gdsGui_schematic_internal_onConnectorKindChosen")
+end
+
+function gdsGui_schematic_internal_onConnectorKindChosen(canvasName, index, optionText)
+    local canvas = _findCanvas(canvasName)
+    local arm = canvas and canvas._armAfterKind
+    if not arm then return end
+    canvas._armAfterKind = nil
+    if not optionText then -- tapped outside
+        canvas.selectedElementId, canvas.selectedControlId = nil, nil
+        return
+    end
+    arm()
+    canvas.nextConnectorKind = optionText
+end
+
+-- A white is live (gray is dead), and shows as its kind's own live color.
+function _pipes.isLiveWhite(r, g, b)
+    return math.min(r, g, b) > 0.85
+end
+
+function _pipes.kindColor(canvas, w, r, g, b)
+    local kind = _pipes.kindOf(canvas, w)
+    if kind and kind.liveColor and _pipes.isLiveWhite(r, g, b) then return unpack(kind.liveColor, 1, 3) end
+    return r, g, b
 end
 
 -- flowStyle: the current system's medium's own flow table (model/media/*.lua
@@ -8574,11 +8966,13 @@ end
 
 -- What the menus call a connector on this canvas, or one from anchor (optional).
 function _pipes.noun(canvas, anchor)
-    return _pipes.anchorLineKind(anchor) or canvas.connectorName or canvas.connectorNoun or "WIRE"
+    return _pipes.anchorLineKind(anchor) or canvas.connectorName or canvas.connectorNoun
+        or (canvas.connectorKinds and "CONNECTOR") or "WIRE"
 end
 
 function _pipes.wireNoun(canvas, w)
-    return _pipes.lineKindOf(canvas, w) or _pipes.noun(canvas)
+    local kind = _pipes.kindOf(canvas, w)
+    return _pipes.lineKindOf(canvas, w) or (kind and kind.name) or _pipes.noun(canvas)
 end
 
 function _pipes.addLabel(canvas, anchor)
@@ -8672,6 +9066,13 @@ function _drawPipeTreeSymbol(canvas, e, ex, ey, ew, eh, r, g, b, a, isHalo)
             hops[i], bundled[i] = {}, {}
         end
         return { segments = segs, hopDistances = hops, bundledRanges = bundled }
+    end
+    if canvas.connectorKinds then
+        love.graphics.setColor(r, g, b, a)
+        _pipes.drawPairTree(canvas, e, planFor, r, g, b, isHalo)
+        love.graphics.setLineWidth(1)
+        love.graphics.pop()
+        return
     end
     if not isHalo then
         for _, layer in ipairs(_pipes.WALL_LAYERS) do
@@ -8827,7 +9228,7 @@ end
 -- the segment's own hop and bundle distances. Returns pieces, total length.
 -- Kept on the plan, which only changes when the wiring or view does.
 function _pipes.pathPieces(canvas, plan)
-    local radius = _pipes.bendRadius(canvas) or 0
+    local radius = _pipes.bendRadius(canvas, plan) or 0
     if plan._pieces and plan._piecesRadius == radius then return plan._pieces, plan._piecesTotal end
     local corners = _pipes.corners(plan, radius)
     local pieces, total = {}, 0
@@ -9007,10 +9408,22 @@ end
 -- is pulling away from, so the fluid visibly runs out toward the far end.
 function _pipes.drawEmptiedRun(canvas, w, plan)
     if not w.fluidPercent or w.fluidPercent >= 100 or not canvas.emptyPipeColor then return end
+    if plan.isPair then -- both of its lines
+        local side, width = _pipes.supplyOffset(canvas, w), _pipes.pairFull(canvas, w) * _pipes.PAIR.WIDTH * _pipes.PAIR.LINE.FLUID
+        for _, offset in ipairs({ side, -side }) do
+            local pieces, total = _pipes.sidePieces(canvas, plan, offset)
+            _pipes.drawEmptiedPieces(canvas, w, pieces, total, width)
+        end
+        return
+    end
     local pieces, total = _pipes.pathPieces(canvas, plan)
+    _pipes.drawEmptiedPieces(canvas, w, pieces, total, _pipes.fluidWidth(canvas))
+end
+
+function _pipes.drawEmptiedPieces(canvas, w, pieces, total, width)
     local c = canvas.emptyPipeColor
     love.graphics.setColor(_themedPaletteColor(c[1], c[2], c[3], c[4] or 1))
-    love.graphics.setLineWidth(_pipes.fluidWidth(canvas))
+    love.graphics.setLineWidth(width)
     local empty = total * (1 - w.fluidPercent / 100)
     -- Measured from the end gravity pulls away from: the path's start, or its
     -- end for a reversed run.
@@ -9441,6 +9854,7 @@ function _pipes.leakOutputPoint(canvas, w, plan)
         return nil
     end
     local pieces, total = _pipes.pathPieces(canvas, plan)
+    if plan.isPair then pieces, total = _pipes.sidePieces(canvas, plan, _pipes.supplyOffset(canvas, w)) end
     return _pipes.outputPoint(pieces, total, dir, _pipes.LEAK_INSET_PX, canvas.zoom)
 end
 
@@ -9568,8 +9982,10 @@ end
 function _pipes.pathElementIsWet(canvas, e, signature)
     if _pipes.isLiquid(canvas) then
         for _, w in ipairs(canvas.wires) do
-            if w.fluidMoving then
-                local dir = w.pumpedDirection or w.gravityDirection
+            -- Among pairs it's enough to be fed: the open port is what draws on it (see markRuns).
+            local fedDirection = canvas.connectorKinds and w.feedDirection
+            if w.fluidMoving or fedDirection then
+                local dir = w.pumpedDirection or w.fluidMoving and w.gravityDirection or fedDirection
                 if dir then
                     local feedsInto = (dir == "forward" and w.toElementId == e.id)
                         or (dir == "reverse" and w.fromElementId == e.id)
@@ -9812,8 +10228,10 @@ local function _wirePlansChanged(canvas)
         if not sw then sw = {}; wires[i] = sw end
         if sw.id ~= w.id or sw.fromElementId ~= w.fromElementId or sw.toElementId ~= w.toElementId
            or sw.directionOverride ~= w.directionOverride or sw.waypoints ~= w.waypoints
-           or sw.fromTerminal ~= w.fromTerminal or sw.toTerminal ~= w.toTerminal then
+           or sw.fromTerminal ~= w.fromTerminal or sw.toTerminal ~= w.toTerminal
+           or sw.connectorKind ~= w.connectorKind then
             changed = true
+            sw.connectorKind = w.connectorKind
             sw.id, sw.fromElementId, sw.toElementId, sw.directionOverride, sw.waypoints =
                 w.id, w.fromElementId, w.toElementId, w.directionOverride, w.waypoints
             sw.fromTerminal, sw.toTerminal = w.fromTerminal, w.toTerminal
@@ -10150,7 +10568,10 @@ function _wirePath.branchAt(canvas, w, index)
     gdsGui_schematic_addWire(canvas.name, afterId, jId, oldToId,
         _deepCopy(w.defaultColor), w.directionOverride, nil, oldToTerminal)
     local afterWire = _findWire(canvas, afterId)
-    if afterWire then afterWire.waypoints = #after > 0 and after or nil end
+    if afterWire then
+        afterWire.waypoints = #after > 0 and after or nil
+        afterWire.connectorKind = w.connectorKind
+    end
 
     -- The branch itself: a brand new, plain, unpainted connector — same
     -- default-gray convention every other freshly drawn wire starts with.
@@ -10255,6 +10676,15 @@ function _wirePath.draw(canvas)
 end
 
 
+-- What a plan's lineKind is: set for a line that draws by itself, over the pipes.
+function _pipes.planKind(canvas, w)
+    return _pipes.lineKindOf(canvas, w) or (_pipes.isPair(canvas, w) and _pipes.kindOf(canvas, w).name) or nil
+end
+
+function _pipes.isPair(canvas, w)
+    return canvas.connectorKinds ~= nil and not _pipes.lineKindOf(canvas, w)
+end
+
 local function _computeWirePlans(canvas)
     -- Mid-gesture fast path: recomputes ONLY each wire's own segments
     -- (cheap, O(wires) -- one _clampedOrthogonalSegments call per wire,
@@ -10305,7 +10735,7 @@ local function _computeWirePlans(canvas)
             if fromE and toE then
                 local segments, legs = _terminals.wireSegments(canvas, w, fromE, toE)
                 plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {},
-                    lineKind = _pipes.lineKindOf(canvas, w) }
+                    lineKind = _pipes.planKind(canvas, w), isPair = _pipes.isPair(canvas, w) }
             end
         end
         return plans, {}
@@ -10325,8 +10755,9 @@ local function _computeWirePlans(canvas)
         local fromE, toE = _findAnchor(canvas, w.fromElementId), _findAnchor(canvas, w.toElementId)
         if fromE and toE then
             local segments, legs = _terminals.wireSegments(canvas, w, fromE, toE)
-            local lineKind = _pipes.lineKindOf(canvas, w)
-            plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {}, lineKind = lineKind }
+            local lineKind = _pipes.planKind(canvas, w)
+            plans[w.id] = { segments = segments, legs = legs, hopDistances = {}, bundledRanges = {}, lineKind = lineKind,
+                isPair = _pipes.isPair(canvas, w) }
             -- A line of its own kind never shares a run or hops: it draws over the rest.
             for segIdx, seg in ipairs(lineKind and {} or segments) do
                 local horiz = (seg[2] == seg[4])
@@ -11132,7 +11563,7 @@ end
 function _selection.drawConnector(canvas, plan, width)
     local key = "w:" .. tostring(canvas.selectedWireId)
     local fade = _selection.mark(canvas, key)
-    local radius = _pipes.bendRadius(canvas)
+    local radius = _pipes.bendRadius(canvas, plan)
     local function draw(alpha)
         local prevWidth = love.graphics.getLineWidth()
         _selection.halo(function(extra)
@@ -11244,6 +11675,315 @@ function _pipes.drawTube(canvas, w, plan)
             _pipes.setWallColor(shades.clamp)
             love.graphics.rectangle("fill", x - cw / 2 + rim, y - ch / 2 + rim, cw - rim * 2, ch - rim * 2, rim, rim)
         end
+    end
+    love.graphics.setLineWidth(1)
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- WHICH PAIRS RUN: a connector with a kind moves only while something it feeds is drawing
+-- on it: a sink that travels (e.travel) while it's on its way, any other sink for as long
+-- as it's fed, a manifold with a port open to the air, or, among liquid pipes, a leak or a
+-- tank filling (w.fluidMoving). w.feedDirection, set by the app, is which way power goes
+-- along it ("forward" is from its fromElementId; nil: not live); a pump's own say
+-- (w.pumpedDirection) wins over it. From each such sink this walks back up to the
+-- sources, so a branch to a sink at rest stays still. A cable is pulled the other way
+-- when its sink heads back; fluid only ever goes toward the sink, except out of one that
+-- goes back by itself when its supply is lost (e.returnsUnfed): that pushes it back
+-- along the dead lines, as far as whatever shut them off. A linkage with e.flipsPull
+-- (set by the app) turns a cable's pull round between its two ports.
+_pipes.lineRuns = setmetatable({}, { __mode = "k" }) -- wire -> { target, speed, offset, time }; never saved
+function _pipes.markRuns(canvas)
+    local wiresAt, targets, isLive, flips = {}, {}, {}, {}
+    for _, e in ipairs(canvas.elements) do flips[e.id] = e.flipsPull end
+    for _, w in ipairs(canvas.wires) do
+        local dir = w.pumpedDirection or w.feedDirection
+        isLive[w] = dir ~= nil
+        w.feedSide = dir or w.feedSide
+        for _, id in ipairs({ w.fromElementId, w.toElementId }) do
+            wiresAt[id] = wiresAt[id] or {}
+            table.insert(wiresAt[id], w)
+        end
+    end
+    local function drawFrom(rootId, pull, isUnfed)
+        local queue, seen = { { rootId, pull } }, { [rootId] = true }
+        while #queue > 0 do
+            local id, arrivedPull, arrivedPort = unpack(table.remove(queue), 1, 3)
+            for _, w in ipairs(wiresAt[id] or {}) do
+                local isForward = w.feedSide == "forward"
+                if w.feedSide and isLive[w] ~= isUnfed and id == (isForward and w.toElementId or w.fromElementId) then
+                    local kind = _pipes.kindOf(canvas, w)
+                    local port = isForward and w.toTerminal or not isForward and w.fromTerminal or nil
+                    local wirePull = flips[id] and port ~= arrivedPort and -arrivedPull or arrivedPull
+                    targets[w] = targets[w] or (isForward and 1 or -1) * ((isUnfed or kind and kind.isCable) and wirePull or 1)
+                    local upId = isForward and w.fromElementId or w.toElementId
+                    if not seen[upId] then
+                        seen[upId] = true
+                        table.insert(queue, { upId, wirePull, isForward and w.fromTerminal or not isForward and w.toTerminal or nil })
+                    end
+                end
+            end
+        end
+    end
+    local now = love.timer.getTime()
+    for _, e in ipairs(canvas.elements) do
+        local pull = 0
+        if e.travel and e.componentType ~= "path" then
+            local ahead = e.travel - _shapePoly.easedTravel(e, now)
+            pull = ahead > 1e-6 and 1 or ahead < -1e-6 and -1 or 0
+        elseif e.componentType == "sink" or e.componentType == "path" and e.pipeRoutes and _elementHasOpenTerminal(canvas, e) then
+            pull = 1
+        end
+        if canvas.mode == "control" and pull ~= 0 then drawFrom(e.id, pull, pull < 0 and e.returnsUnfed == true) end
+    end
+    for _, w in ipairs(canvas.wires) do
+        local moving = canvas.mode == "control" and w.fluidMoving and (w.pumpedDirection or w.gravityDirection)
+        if moving then targets[w] = moving == "forward" and 1 or -1 end
+        local run = _pipes.lineRuns[w]
+        if not run then
+            run = { speed = 0, offset = 0, time = now }
+            _pipes.lineRuns[w] = run
+        end
+        local dt = math.min(0.1, now - run.time)
+        run.time, run.target = now, targets[w] or 0
+        local step = dt / _pipes.PAIR.EASE_SECONDS
+        run.speed = run.speed + math.max(-step, math.min(step, run.target - run.speed))
+        run.offset = run.offset + run.speed * dt
+    end
+end
+
+-- Which way wire w's supply line is being drawn right now: 1 from its fromElementId, -1
+-- toward it, 0 at rest.
+function gdsGui_schematic_connectorRun(canvas, w)
+    _pipes.markRuns(canvas)
+    return _pipes.lineRuns[w].target
+end
+
+-- plan's path (see _pipes.pathPieces) moved sideways by offset, positive to the left of
+-- the way it runs: bends keep their centers, and a square corner gets a bend of its own
+-- on its outer side. Returns pieces, total length. Kept on the plan.
+function _pipes.sidePieces(canvas, plan, offset)
+    local pieces = _pipes.pathPieces(canvas, plan)
+    if not plan._sides or plan._sides.from ~= pieces then plan._sides = { from = pieces } end
+    local side = plan._sides[offset]
+    if side then return side.pieces, side.total end
+    side = { pieces = {}, total = 0 }
+    local function add(piece, len)
+        piece.len, piece.d0 = len, side.total
+        side.total = side.total + len
+        table.insert(side.pieces, piece)
+    end
+    local function addBend(bend)
+        local sweep = bend.a2 - bend.a1
+        local r = bend.r + (sweep > 0 and offset or -offset)
+        if r > 0.05 then
+            add({ bend = { r = r, cx = bend.cx, cy = bend.cy, a1 = bend.a1, a2 = bend.a2 } }, r * math.abs(sweep))
+        end
+    end
+    local lastX, lastY -- the direction of the straight just before, nil after a bend
+    for _, piece in ipairs(pieces) do
+        if piece.bend then
+            addBend(piece.bend)
+            lastX, lastY = nil, nil
+        elseif piece.len > 0 then
+            local ux, uy = (piece.x2 - piece.x1) / piece.len, (piece.y2 - piece.y1) / piece.len
+            local turn = lastX and lastX * uy - lastY * ux or 0
+            if math.abs(turn) > 0.5 then
+                local a1 = math.atan2(-uy, -ux)
+                addBend({ r = 0, cx = piece.x1, cy = piece.y1, a1 = a1, a2 = a1 + (turn > 0 and 1 or -1) * math.pi / 2 })
+            end
+            local dx, dy = uy * offset, -ux * offset
+            add({ x1 = piece.x1 + dx, y1 = piece.y1 + dy, x2 = piece.x2 + dx, y2 = piece.y2 + dy }, piece.len)
+            lastX, lastY = ux, uy
+        end
+    end
+    plan._sides[offset] = side
+    return side.pieces, side.total
+end
+
+-- A connector with a kind (see gdsGui_schematic_setConnectorKinds): its supply line on the
+-- left of the way power goes and its return, darker, beside it, in the resolved color (or
+-- alternating ones when it has several). While a sink draws on it (see markRuns) the two
+-- move in opposite directions. Sizes are multiples of a pipe's full width, speeds the same
+-- a second. An inner bend tighter than MIN_PULLEY gets no pulley.
+_pipes.PAIR = { BEND_RADIUS = 2.4, WIDTH = 0.72, OFFSET = 0.42, RETURN_SHADE = 0.62, EASE_SECONDS = 0.25,
+    CABLE = { MIN_PULLEY = 0.7, BODY = 0.5, TWIST = 0.55, SPEED = 2.2 },
+    LINE = { WALLS = { { 1, 0.55 }, { 0.84, 1 }, { 0.66, 1.35 } }, FLUID = 0.48, SHINE = 0.14, DASH = 1.1, SPEED = 3.2 } }
+
+-- One cable of a pair, its twist moved along by slide.
+function _pipes.drawCable(canvas, pieces, colors, shade, full, slide)
+    local cable = _pipes.PAIR.CABLE
+    local r, g, b = colors[1][1] * shade, colors[1][2] * shade, colors[1][3] * shade
+    love.graphics.setColor(r * 0.35, g * 0.35, b * 0.35, 1)
+    _pipes.strokePieces(pieces, full * _pipes.PAIR.WIDTH)
+    love.graphics.setColor(r, g, b, 1)
+    _pipes.strokePieces(pieces, full * cable.BODY)
+    local step, half = full * cable.TWIST, full * cable.BODY / 2
+    if half * 2 * love.graphics.getDPIScale() < 2.5 and #colors == 1 then return end
+    love.graphics.setLineWidth(math.max(1 / love.graphics.getDPIScale(), full * 0.11))
+    for _, piece in ipairs(pieces) do
+        -- Marks are evenly spaced along the whole path, whatever piece they land on.
+        local n = math.ceil((piece.d0 - slide) / step)
+        local d = n * step + slide
+        while d < piece.d0 + piece.len do
+            local x, y, ux, uy = _pipes.pointOnPiece(piece, d - piece.d0)
+            local c = colors[n % #colors + 1]
+            if #colors > 1 then love.graphics.setColor(c[1] * shade, c[2] * shade, c[3] * shade, 1)
+            else love.graphics.setColor(r * 0.35, g * 0.35, b * 0.35, 1) end
+            local lean = half * 0.8
+            love.graphics.line(x - uy * half - ux * lean, y + ux * half - uy * lean,
+                x + uy * half + ux * lean, y - ux * half + uy * lean)
+            n, d = n + 1, d + step
+        end
+    end
+end
+
+-- One pipe of a pair. Its fluid is plain at rest; moves: { { pieces, slide, strength }, ... },
+-- the parts of it where lighter dashes come up, by strength (0 to 1), moved along by slide.
+function _pipes.drawLine(pieces, colors, shade, full, moves)
+    local line, width = _pipes.PAIR.LINE, full * _pipes.PAIR.WIDTH
+    for _, layer in ipairs(line.WALLS) do
+        _pipes.setWallColor(layer[2])
+        _pipes.strokePieces(pieces, width * layer[1])
+    end
+    local function setColor(c, lighten, a)
+        love.graphics.setColor(c[1] * shade + (1 - c[1] * shade) * lighten, c[2] * shade + (1 - c[2] * shade) * lighten,
+            c[3] * shade + (1 - c[3] * shade) * lighten, a)
+    end
+    setColor(colors[1], 0, 1)
+    _pipes.strokePieces(pieces, width * line.FLUID)
+    local dash = full * line.DASH
+    local function dashes(along, slide, period, colorOf)
+        for _, piece in ipairs(along) do
+            local n = math.floor((piece.d0 - slide) / period)
+            while n * period + slide < piece.d0 + piece.len do
+                local t0 = math.max(0, n * period + slide - piece.d0)
+                local t1 = math.min(piece.len, n * period + slide + dash - piece.d0)
+                if t1 - t0 > 0.01 then
+                    colorOf(n)
+                    _pipes.strokePiece(piece, t0, t1)
+                end
+                n = n + 1
+            end
+        end
+    end
+    love.graphics.setLineWidth(width * line.FLUID)
+    if #colors > 1 then dashes(pieces, 0, dash, function(n) setColor(colors[n % #colors + 1], 0, 1) end) end
+    for _, move in ipairs(moves) do
+        local strength = move[3]
+        if strength > 0.01 then dashes(move[1], move[2], dash * 2, function() setColor(colors[1], 0.6, strength) end) end
+    end
+    love.graphics.setColor(1, 1, 1, _pipes.STREAK_ALPHA)
+    _pipes.strokePieces(pieces, width * line.SHINE)
+end
+
+function _pipes.strokePieces(pieces, width)
+    love.graphics.setLineWidth(width)
+    for _, piece in ipairs(pieces) do
+        if piece.len > 0 then _pipes.strokePiece(piece, 0, piece.len) end
+    end
+end
+
+function _pipes.pairFull(canvas, w)
+    local kind = _pipes.kindOf(canvas, w)
+    return _pipes.widths(canvas).pipe * (kind and kind.scale or 1)
+end
+
+-- How far w's supply line sits to the left of its path. It keeps its side whichever way
+-- the connector was drawn, and (w.feedSide, the last way it was fed) while it's dead.
+function _pipes.supplyOffset(canvas, w)
+    return _pipes.pairFull(canvas, w) * _pipes.PAIR.OFFSET * (w.feedSide == "reverse" and -1 or 1)
+end
+
+-- A manifold among pairs: every route from its trunk to a tube as a supply and a return,
+-- the whole return under the whole supply. Route 1 is the trunk, port to spine; the rest
+-- run spine to port (see _drawPipeTreeSymbol). Each part moves with the pipe on its port.
+function _pipes.drawPairTree(canvas, e, planFor, r, g, b, isHalo)
+    local pair = _pipes.PAIR
+    local kind = canvas.connectorKinds[1]
+    local full = _pipes.widths(canvas).pipe * (kind.scale or 1)
+    -- Per port: how far its pipe has moved out of the trunk's way, and whether that's how it's fed.
+    local ports = {}
+    for _, w in ipairs(canvas.wires) do
+        for _, port in ipairs({ w.fromElementId == e.id and { w.fromTerminal, 1 } or false, w.toElementId == e.id and { w.toTerminal, -1 } or false }) do
+            if port and port[1] and not ports[port[1]] then
+                local along = port[2] * (port[1] == 1 and -1 or 1) -- 1: drawn the way the route runs
+                local run = _pipes.lineRuns[w] or { offset = 0, speed = 0 }
+                ports[port[1]] = { slide = run.offset * along * full * pair.LINE.SPEED, strength = math.abs(run.speed),
+                    side = w.feedSide and along * (w.feedSide == "forward" and 1 or -1) }
+            end
+        end
+    end
+    local side = ports[1] and ports[1].side
+    for i = 2, #e.pipeRoutes do side = side or ports[i] and ports[i].side end
+    local function draw(offset, shade, sign)
+        local all, moves = {}, {}
+        for i = 2, #e.pipeRoutes do
+            local route = { e.pipeRoutes[1][1] }
+            for _, point in ipairs(e.pipeRoutes[i]) do table.insert(route, point) end
+            local plan = planFor(route)
+            plan.isPair = true
+            local pieces, tube = _pipes.sidePieces(canvas, plan, offset), {}
+            for k, piece in ipairs(pieces) do
+                table.insert(all, piece)
+                if k > 1 then table.insert(tube, piece) end
+            end
+            if i == 2 and ports[1] then table.insert(moves, { { pieces[1] }, sign * ports[1].slide, ports[1].strength }) end
+            if ports[i] then table.insert(moves, { tube, sign * ports[i].slide, ports[i].strength }) end
+        end
+        if isHalo then _pipes.strokePieces(all, full * pair.WIDTH * pair.LINE.FLUID * _glow.WIRE_WIDTH)
+        else _pipes.drawLine(all, { { r, g, b } }, shade, full, moves) end
+    end
+    local offset = full * pair.OFFSET * (side or 1)
+    if not isHalo then draw(-offset, pair.RETURN_SHADE, -1) end
+    draw(offset, 1, 1)
+end
+
+function _pipes.drawPair(canvas, w, plan, signature)
+    local pair, kind = _pipes.PAIR, _pipes.kindOf(canvas, w)
+    local full = _pipes.pairFull(canvas, w)
+    if canvas.selectedWireId == w.id then
+        _pipes.drawSelection(canvas, plan, full * (pair.WIDTH + pair.OFFSET * 2))
+    end
+    local colors = {}
+    local sequence = gdsGui_schematic_resolveColorSequence(canvas.name, "wire", w.id, signature)
+    if sequence then
+        for i, c in ipairs(sequence) do colors[i] = { _themedPaletteColor(c[1], c[2], c[3], c[4] or 1) } end
+    else
+        local r, g, b = _colorBlend.resolve(w, gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", w.id, signature))
+        colors[1] = { _pipes.kindColor(canvas, w, r, g, b) }
+    end
+    local side = _pipes.supplyOffset(canvas, w)
+    local supply, back = _pipes.sidePieces(canvas, plan, side), _pipes.sidePieces(canvas, plan, -side)
+    local r, g, b = colors[1][1], colors[1][2], colors[1][3]
+    if _glow.applies(canvas, r, g, b) then
+        _glow.capture(function()
+            love.graphics.setColor(r, g, b, 1)
+            _pipes.strokePieces(supply, full * pair.WIDTH * _glow.WIRE_WIDTH)
+        end)
+    end
+    local run = _pipes.lineRuns[w] or { offset = 0, speed = 0 }
+    local slide = run.offset * full * (kind.isCable and pair.CABLE.SPEED or pair.LINE.SPEED)
+    if not kind.isCable then
+        _pipes.drawLine(back, colors, pair.RETURN_SHADE, full, { { back, -slide, math.abs(run.speed) } })
+        _pipes.drawLine(supply, colors, 1, full, { { supply, slide, math.abs(run.speed) } })
+    else
+        -- A pulley sits inside each bend and turns with the cable of the two that's nearer it.
+        for _, piece in ipairs(kind.bendSprite and _pipes.pathPieces(canvas, plan) or {}) do
+            local bend = piece.bend
+            local inner = bend and bend.r - full * pair.OFFSET
+            if bend and inner >= full * pair.CABLE.MIN_PULLEY then
+                local image = _loadElementSprite(kind.bendSprite)
+                local iw, ih = image:getDimensions()
+                local size = 2 * (inner - full * pair.WIDTH / 2)
+                local turn = bend.a2 > bend.a1 and 1 or -1
+                local isSupply = (side < 0) == (turn > 0)
+                love.graphics.setColor(r, g, b, 1)
+                love.graphics.draw(image, bend.cx, bend.cy, turn * (isSupply and slide or -slide) / inner,
+                    size / iw, size / ih, iw / 2, ih / 2)
+            end
+        end
+        _pipes.drawCable(canvas, back, colors, pair.RETURN_SHADE, full, -slide)
+        _pipes.drawCable(canvas, supply, colors, 1, full, slide)
     end
     love.graphics.setLineWidth(1)
     love.graphics.setColor(1, 1, 1, 1)
@@ -11373,7 +12113,10 @@ local function _drawControl(canvas, c, signature)
             rr, gg, bb = gray, gray, gray
         end
         if spritePath then
-            _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
+            local rotor = _pipes.rotors[spritePath]
+            if not (rotor and rotor.swing) then
+                _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
+            end
             _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath)
         else
             love.graphics.setColor(rr, gg, bb, aa)
@@ -11652,6 +12395,7 @@ function gdsGui_schematic_draw(pageName)
                 return visible
             end
             local pipePlans = _pipes.ordinaryPlans(wirePlans)
+            if canvas.connectorKinds then _pipes.markRuns(canvas) end
             if canvas.pipeConnectors then
                 _pipes.drawAllWalls(canvas, pipePlans, wireBundles, wireVisible, rectVisible)
             end
@@ -11677,7 +12421,8 @@ function gdsGui_schematic_draw(pageName)
                                 table.insert(colors, { _themedPaletteColor(c[1], c[2], c[3], c[4] or 1) })
                             end
                         else
-                            table.insert(colors, { gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", wireId, signature) })
+                            local r, g, b, a = gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", wireId, signature)
+                            table.insert(colors, { r, g, b, a })
                         end
                     end
                     if canvas.glow and canvas.glow.active then
@@ -11694,6 +12439,13 @@ function gdsGui_schematic_draw(pageName)
                 -- header) is the marching-dash flow cue, unrelated to it.
                 _pipes.drawAllStreaks(canvas, pipePlans, wireBundles, wireVisible, rectVisible)
                 _pipes.drawAllFlow(canvas, pipePlans, wireVisible, signature)
+            end
+            for _, w in ipairs(canvas.wires) do
+                local plan = wirePlans[w.id]
+                if plan and plan.lineKind and wireVisible(plan) then
+                    if _pipes.lineKindOf(canvas, w) then _pipes.drawTube(canvas, w, plan)
+                    else _pipes.drawPair(canvas, w, plan, signature) end
+                end
             end
             -- Direction arrow (see _pipes.drawDirectionArrow) and leak spray
             -- (see _pipes.drawLeak): drawn in their own pass, after both the
@@ -11712,10 +12464,6 @@ function gdsGui_schematic_draw(pageName)
                         _pipes.drawDirectionArrow(canvas, w, plan)
                     end
                 end
-            end
-            for _, w in ipairs(canvas.wires) do
-                local plan = wirePlans[w.id]
-                if plan and plan.lineKind and wireVisible(plan) then _pipes.drawTube(canvas, w, plan) end
             end
             for _, e in ipairs(canvas.elements) do
                 local ex, ey, ew, eh = _elementFootprintRect(canvas, e)
@@ -11758,6 +12506,7 @@ function gdsGui_schematic_draw(pageName)
             _glow.finish(canvas)
             _drawAnnunciators(canvas)
             drawAiCulpritHighlight(canvas)
+            _nudge.draw(canvas)
             _terminals.drawPick(canvas)
             _selection.drawConnectorExtras(canvas, wirePlans)
             _wirePath.draw(canvas)
@@ -11960,6 +12709,76 @@ local function _hitsFloatingButton(pageName, px, py)
     return false
 end
 
+-- The arrows around an element being nudged (canvas.nudge, control mode only, never saved;
+-- see gdsGui_schematic_openElementControlRows). They keep one size on screen at any zoom.
+_nudge = { WAYS = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }, SLOP = 1.15 }
+
+-- canvas.nudge, or nil, dropping it once its element is gone or the mode has changed.
+function _nudge.current(canvas)
+    local nudge = canvas.nudge
+    if nudge and (canvas.mode ~= "control" or _findElement(canvas, nudge.element.id) ~= nudge.element) then
+        canvas.nudge, nudge = nil, nil
+    end
+    return nudge
+end
+
+function _nudge.radius(canvas)
+    return math.max(18, math.min(30, math.min(canvas.w, canvas.h) * 0.065))
+end
+
+-- Pans just enough for all four arrows to fit in the canvas, as far as panning goes.
+function _nudge.makeRoom(canvas)
+    local ex, ey, ew, eh = _elementFootprintRect(canvas, canvas.nudge.element)
+    local reach = _nudge.radius(canvas) * 2.4
+    local function shift(low, high, from, to)
+        if high - low + 2 * reach > to - from then return 0 end
+        return math.max(0, from - (low - reach)) - math.max(0, high + reach - to)
+    end
+    canvas.panX = canvas.panX + shift(ex, ex + ew, canvas.x, canvas.x + canvas.w)
+    canvas.panY = canvas.panY + shift(ey, ey + eh, canvas.y, canvas.y + canvas.h)
+    _clampPan(canvas)
+end
+
+-- An arrow's center and its radius, kept inside the canvas.
+function _nudge.spot(canvas, nudge, way)
+    local ex, ey, ew, eh = _elementFootprintRect(canvas, nudge.element)
+    local radius = _nudge.radius(canvas)
+    local x = ex + ew / 2 + way[1] * (ew / 2 + radius * 1.3)
+    local y = ey + eh / 2 + way[2] * (eh / 2 + radius * 1.3)
+    return math.max(canvas.x + radius, math.min(canvas.x + canvas.w - radius, x)),
+        math.max(canvas.y + radius, math.min(canvas.y + canvas.h - radius, y)), radius
+end
+
+-- Presses the arrow at x, y, if there's one there. Returns whether there was.
+function _nudge.pressAt(canvas, x, y)
+    local nudge = _nudge.current(canvas)
+    for _, way in ipairs(nudge and _nudge.WAYS or {}) do
+        local cx, cy, radius = _nudge.spot(canvas, nudge, way)
+        if (x - cx) ^ 2 + (y - cy) ^ 2 <= (radius * _nudge.SLOP) ^ 2 then
+            if nudge.can(way[1], way[2]) then nudge.press(way[1], way[2]) end
+            return true
+        end
+    end
+    return false
+end
+
+function _nudge.draw(canvas)
+    local nudge = _nudge.current(canvas)
+    for _, way in ipairs(nudge and _nudge.WAYS or {}) do
+        local cx, cy, radius = _nudge.spot(canvas, nudge, way)
+        local alpha = nudge.can(way[1], way[2]) and 1 or 0.3
+        love.graphics.setColor(0.10, 0.45, 0.90, 0.9 * alpha)
+        love.graphics.circle("fill", cx, cy, radius)
+        love.graphics.setColor(1, 1, 1, alpha)
+        love.graphics.setLineWidth(1.5)
+        love.graphics.circle("line", cx, cy, radius)
+        local dx, dy = way[1] * radius * 0.5, way[2] * radius * 0.5
+        love.graphics.polygon("fill", cx + dx, cy + dy, cx - dx * 0.7 - dy, cy - dy * 0.7 + dx, cx - dx * 0.7 + dy, cy - dy * 0.7 - dx)
+    end
+    love.graphics.setLineWidth(1)
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 function gdsGui_schematic_pressed(touchId, x, y)
     local activePageName = _getActivePageName()
     for _, canvas in ipairs(globApp.objects.schematics) do
@@ -12057,6 +12876,11 @@ function gdsGui_schematic_pressed(touchId, x, y)
             -- Anything without positions of its own (a plain element, a
             -- wire) has nothing to select here at all — same as tapping
             -- empty canvas space.
+            if _nudge.pressAt(canvas, x, y) then
+                canvas.focusTouchId = touchId
+                canvas.dragKind     = nil
+                goto continue
+            end
             local control = _hitControl(canvas, x, y)
             if control then
                 canvas.focusTouchId  = touchId
@@ -12085,6 +12909,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
             end
             canvas.focusTouchId = touchId
             canvas.dragKind     = "pan"
+            canvas.dragMoved    = false
             canvas.dragStartX   = x
             canvas.dragStartY   = y
             canvas.panStartX    = canvas.panX
@@ -13199,7 +14024,10 @@ function gdsGui_schematic_released(touchId, x, y)
                     canvas.pendingConnectorColor = nil
                     canvas.wireTool.color = nil
                 end
+            elseif canvas.nudge and canvas.mode == "control" and canvas.dragKind == "pan" and not canvas.dragMoved then
+                canvas.nudge = nil -- a tap on empty canvas puts the arrows away; a drag keeps them
             elseif canvas.mode == "control" and canvas.dragKind == "controlTap" and not canvas.dragMoved then
+                canvas.nudge = nil
                 -- A clean tap (or hold — there's no timing distinction any
                 -- more) on a control: show its own positions as an
                 -- iOS-styled menu instead of cycling it one step at a time.
@@ -13208,7 +14036,11 @@ function gdsGui_schematic_released(touchId, x, y)
                 -- A clean tap on a plain element -- only opens anything if
                 -- the app layer actually has a quick view for it (a fluid
                 -- tank's quantity, say); nothing otherwise, same as today.
-                gdsGui_schematic_openElementControlRows(canvas.name, canvas._elementTapId)
+                local shown = canvas.nudge and canvas.nudge.element.id
+                canvas.nudge = nil
+                if shown ~= canvas._elementTapId then -- a second tap just puts its arrows away
+                    gdsGui_schematic_openElementControlRows(canvas.name, canvas._elementTapId)
+                end
             elseif canvas.mode == "design" and canvas.dragKind == "pendingLongPress" and not canvas.dragMoved then
                 -- Released before the hold reached _LONG_PRESS_SECONDS
                 -- (gdsGui_schematic_update), and never wandered past tap
@@ -13361,7 +14193,7 @@ function gdsGui_schematic_update(dt)
         elseif canvas.mode == "design" then
             for _, c in ipairs(canvas.controls) do
                 local spec = c.spritePaths and _pipes.rotors[c.spritePaths[c.detentIndex + 1] or ""]
-                if spec and (spec.isSparking or spec.pulseDepth) then _pipes.rotorTime[c] = nil end
+                if spec and (spec.isSparking or spec.pulseDepth or spec.swing) then _pipes.rotorTime[c] = nil end
             end
         end
         if canvas.page ~= activePageName then goto continue end
