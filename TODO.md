@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 36 of 38, 2 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 37 of 38, 1 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT, AIR CONDITIONING and ICE AND RAIN PROTECTION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -293,7 +293,10 @@ each press a fifth of the way; surfaces follow by their MOVES AS (`_column`, `_s
 TRIM ACTUATOR (FLIGHT CONTROLS) is done: jackscrew, trim tab and trim wheel presented, user picked the jackscrew, 4 x 4, its nut
 riding the screw in control mode in the color of the WIRE on it (`_trimActuator`, the library's `slide` and `wireColorAt`), with
 ports on its motor and gearbox. WIRE is FLIGHT CONTROLS' third connector, for electrically powered controls: a single line,
-ELECTRICAL's yellow when live (`isWire`, `_pipes.drawKindWire`). The demo's drives a surface of its own (`_DEMO_AIRCRAFT_REVISION` 48):
+ELECTRICAL's yellow when live (`isWire`, `_pipes.drawKindWire`). The demo's drives a surface of its own (`_DEMO_AIRCRAFT_REVISION` 48).
+STALL WARNING (FLIGHT CONTROLS) is done: stick shaker, STALL light and stall vane presented, user picked the stick shaker, 4 x 4,
+its weight and shake marks red when ON, shaking in control mode (`_stallWarning`, the library's `shake`), unwired in the demo
+(`_DEMO_AIRCRAFT_REVISION` 49):
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [x] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BELLCRANK (FLIGHT CONTROLS)
@@ -324,7 +327,7 @@ ELECTRICAL's yellow when live (`isWire`, `_pipes.drawKindWire`). The demo's driv
 - [x] RECIRCULATION FAN (AIR CONDITIONING)
 - [x] RELIEF VALVE (OXYGEN, FUEL)
 - [x] SAFETY VALVE (PRESSURIZATION)
-- [ ] STALL WARNING (FLIGHT CONTROLS)
+- [x] STALL WARNING (FLIGHT CONTROLS)
 - [x] STARTER (POWERPLANT)
 - [x] TEST SWITCH (FIRE PROTECTION)
 - [x] THERAPEUTIC MASK (OXYGEN)

@@ -3285,6 +3285,13 @@ end
 --              for gap either side of the nut; nut, white, drawn at mid-height, goes between
 --              from and to in the color of the wire on the control (see _pipes.wireColorAt);
 --              seconds is one trip there and back
+--   shake      (optional) a control's column shaken by a spinning weight as it runs, and
+--              still, leaning right, while it doesn't; these parts replace the body sprite
+--              likewise: { base =, column =, weight =, waves = { inner, outer }, x =, y =,
+--              weightX =, weightY =, weightDegrees =, degrees =, rps = }. base and column,
+--              upright, are tinted, the rest in its own colors; the column leans up to
+--              degrees about x, y, once to each side for every turn of the weight, which is
+--              drawn at angle 0 and stands weightDegrees round when still; the outer wave pulses
 --   isTinted   (optional) draws in its own resolved color instead of gray
 --   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
 --              behind the body while running
@@ -7485,6 +7492,28 @@ function _pipes.drawSlide(slide, seconds, ew, eh, r, g, b, a, nutColor)
     _drawElementSprite(slide.nut, -ew / 2, (nutY - 1) * eh, ew, eh, nutColor[1], nutColor[2], nutColor[3], a)
 end
 
+-- A setRotorSprite spec's shake, in a box centered on the origin.
+function _pipes.drawShake(shake, seconds, ew, eh, r, g, b, a)
+    local turn = seconds * shake.rps * 2 * math.pi
+    local function part(path, x, y, angle)
+        local image = _loadElementSprite(path)
+        local iw, ih = image:getDimensions()
+        love.graphics.draw(image, (x - 0.5) * ew, (y - 0.5) * eh, angle, ew / iw, eh / ih, x * iw, y * ih)
+    end
+    _drawElementSprite(shake.base, -ew / 2, -eh / 2, ew, eh, r, g, b, a)
+    love.graphics.push()
+    love.graphics.translate((shake.x - 0.5) * ew, (shake.y - 0.5) * eh)
+    love.graphics.rotate(math.rad(shake.degrees) * math.cos(turn))
+    love.graphics.translate((0.5 - shake.x) * ew, (0.5 - shake.y) * eh)
+    love.graphics.setColor(r, g, b, a)
+    part(shake.column, 0.5, 0.5, 0)
+    love.graphics.setColor(1, 1, 1, a)
+    part(shake.weight, shake.weightX, shake.weightY, math.rad(shake.weightDegrees) + turn)
+    love.graphics.pop()
+    _drawElementSprite(shake.waves[1], -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a)
+    _drawElementSprite(shake.waves[2], -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a * (0.6 + 0.4 * math.cos(seconds * 8)))
+end
+
 -- The moving and lit parts of a setRotorSprite body: its halo (isUnder, before the
 -- body), else its glow and blades. A stage is a drum seen side on, so a blade
 -- at angle t sits at r * sin(t) and shows cos(t) of its depth; those facing away
@@ -7521,6 +7550,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
         end
         if spec.swing then _pipes.drawSwing(spec.swing, seconds, ew, eh, r, g, b, a) end
         if spec.slide then _pipes.drawSlide(spec.slide, seconds, ew, eh, r, g, b, a, nutColor or { 1, 1, 1 }) end
+        if spec.shake then _pipes.drawShake(spec.shake, seconds, ew, eh, r, g, b, a) end
         for _, wheel in ipairs(spec.wheels or {}) do
             local image = _loadElementSprite(wheel.sprite)
             local iw, ih = image:getDimensions()
@@ -12206,7 +12236,7 @@ local function _drawControl(canvas, c, signature)
         end
         if spritePath then
             local rotor = _pipes.rotors[spritePath]
-            if not (rotor and (rotor.swing or rotor.slide)) then
+            if not (rotor and (rotor.swing or rotor.slide or rotor.shake)) then
                 _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
             end
             _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath,
@@ -14287,7 +14317,7 @@ function gdsGui_schematic_update(dt)
         elseif canvas.mode == "design" then
             for _, c in ipairs(canvas.controls) do
                 local spec = c.spritePaths and _pipes.rotors[c.spritePaths[c.detentIndex + 1] or ""]
-                if spec and (spec.isSparking or spec.pulseDepth or spec.swing or spec.slide) then _pipes.rotorTime[c] = nil end
+                if spec and (spec.isSparking or spec.pulseDepth or spec.swing or spec.slide or spec.shake) then _pipes.rotorTime[c] = nil end
             end
         end
         if canvas.page ~= activePageName then goto continue end

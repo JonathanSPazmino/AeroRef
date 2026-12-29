@@ -1400,6 +1400,20 @@ _trimActuator = {
 }
 gdsGui_schematic_setRotorSprite(_trimActuator.SPRITES[2], { isTinted = true, slide = _trimActuator.SLIDE })
 
+-- STALL WARNING (FLIGHT CONTROLS): a stick shaker, a motor on a control column. ON turns
+-- its off-center weight and shake marks red, and in control mode the weight spins and
+-- shakes the column.
+_stallWarning = {
+    SPRITES = { "Sprites/control_stallWarningOff.png", "Sprites/control_stallWarningOn.png" },
+    SHAKE = {
+        base = "Sprites/control_stallWarningBase.png", column = "Sprites/control_stallWarningColumn.png",
+        weight = "Sprites/control_stallWarningWeight.png",
+        waves = { "Sprites/control_stallWarningWaveInner.png", "Sprites/control_stallWarningWaveOuter.png" },
+        x = 0.5, y = 960 / 1080, weightX = 0.5, weightY = 530 / 1080, weightDegrees = 38, degrees = 5, rps = 3,
+    },
+}
+gdsGui_schematic_setRotorSprite(_stallWarning.SPRITES[2], { isTinted = true, shake = _stallWarning.SHAKE })
+
 -- CONTROL SURFACE (FLIGHT CONTROLS): a rectangle whose outline can be redrawn, as a fuel
 -- tank's. e.surfacePositions says how many positions it has, 2 or 4 (its POSITIONS row),
 -- and e.surfacePosition which it's in, from 0, UP; e.travel is how far that is, which the
@@ -1727,7 +1741,7 @@ end
 _knobArt = {
     ["POWERPLANT"] = { ["STARTER"] = _starter, ["IGNITION"] = _ignition },
     ["ICE AND RAIN PROTECTION"] = { ["PITOT HEAT"] = _pitotHeat },
-    ["FLIGHT CONTROLS"] = { ["AUTOPILOT SERVO"] = _autopilotServo, ["TRIM ACTUATOR"] = _trimActuator },
+    ["FLIGHT CONTROLS"] = { ["AUTOPILOT SERVO"] = _autopilotServo, ["TRIM ACTUATOR"] = _trimActuator, ["STALL WARNING"] = _stallWarning },
 }
 
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
@@ -2932,7 +2946,8 @@ local SCHEMATIC_CATALOG = {
         -- Deliberately untagged, same reasoning FIRE WARNING LIGHT's own
         -- comment gives one system over -- an indicator/stick-shaker, not a
         -- connected/disconnected flow state.
-        { label = "STALL WARNING", abbrev = "FCSW", kind = "control", presets = { {"OFF", "ON"} }, gridSize = 2 },
+        { label = "STALL WARNING", abbrev = "FCSW", kind = "control", presets = { {"OFF", "ON"} },
+          spritePaths = _stallWarning.SPRITES, gridSize = 4 },
         -- Joins two cable runs so the surfaces on them move together, the same way or
         -- opposite ways (see _bellcrank): both elevators, or a left and a right aileron.
         { label = "BELLCRANK", abbrev = "FCBC", kind = "element", shapeType = "rect", spritePath = _bellcrank.BODY.SAME,
@@ -3159,7 +3174,7 @@ _DEMO_CIRCUITS = {
                                     inline = { "BELLCRANK" }, link = "OPPOSITE", -- a pair of ailerons
                                     -- on the jet background's left and right elevators and its rudder, in its 1080 x 1080 drawing
                                     servo = "AUTOPILOT SERVO", servoSpots = { { 475, 1033 }, { 605, 1033 }, { 540, 985 } },
-                                    trim = "TRIM ACTUATOR" }, -- wired to a surface of its own
+                                    switches = { "STALL WARNING" }, trim = "TRIM ACTUATOR" }, -- the trim wired to a surface of its own
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
                                     fan = "RECIRCULATION FAN", tempController = "CABIN TEMP CONTROLLER",
                                     sink = "AIR OUTLET", supply = 45 },
@@ -3167,7 +3182,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 48
+_DEMO_AIRCRAFT_REVISION = 49
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -18008,7 +18023,8 @@ function schematicKnobArtTest(systemType, label)
     if not demo or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
     for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK, _pitotHeat.HOT, _pitotHeat.GLOW,
         _autopilotServo.SWING.plate, _autopilotServo.SWING.gap, _autopilotServo.SWING.arm, _autopilotServo.SWING.rod,
-        _trimActuator.SLIDE.body, _trimActuator.SLIDE.screw, _trimActuator.SLIDE.nut }) do
+        _trimActuator.SLIDE.body, _trimActuator.SLIDE.screw, _trimActuator.SLIDE.nut,
+        _stallWarning.SHAKE.base, _stallWarning.SHAKE.column, _stallWarning.SHAKE.weight, _stallWarning.SHAKE.waves[1], _stallWarning.SHAKE.waves[2] }) do
         if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
@@ -20069,6 +20085,11 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicTrimActuator_convertsToJackscrew",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"FLIGHT CONTROLS", "TRIM ACTUATOR"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicStallWarning_convertsToStickShaker",
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"FLIGHT CONTROLS", "STALL WARNING"},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicTrimActuator_nutTakesItsWiresColor",
