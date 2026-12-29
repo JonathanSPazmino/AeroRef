@@ -1365,11 +1365,13 @@ end
 -- narrow enough for the pipes on a manifold's neighboring ports to clear each other.
 _CLOSED_LOOP_LINES = { { name = "PIPE", scale = 0.8 } }
 
--- FLIGHT CONTROLS' two connectors, for the library's gdsGui_schematic_setConnectorKinds.
--- Lines saved before there were two are cables. A live hydraulic line shows HYDRAULIC's red.
+-- FLIGHT CONTROLS' connectors, for the library's gdsGui_schematic_setConnectorKinds.
+-- Lines saved before there were several are cables. A live hydraulic line shows HYDRAULIC's
+-- red, and a live wire, for electrically powered controls, ELECTRICAL's yellow.
 _FLIGHT_CONTROL_LINES = {
     { name = "CABLE", isCable = true, bendSprite = "Sprites/line_cablePulley.png" },
     { name = "HYDRAULIC LINE", liveColor = require("model.media.hydraulic").style.powered },
+    { name = "WIRE", isWire = true, liveColor = require("model.media.electrical").style.powered },
 }
 
 -- AUTOPILOT SERVO (FLIGHT CONTROLS): a servo box, its arm upright when OFF. ON turns
@@ -1383,6 +1385,20 @@ _autopilotServo = {
     },
 }
 gdsGui_schematic_setRotorSprite(_autopilotServo.SPRITES[2], { isTinted = true, swing = _autopilotServo.SWING })
+
+-- TRIM ACTUATOR (FLIGHT CONTROLS): a motor turning a jackscrew, its nut low when OFF. ON
+-- lifts the nut midway and gives it the color of the WIRE on it, and in control mode it
+-- rides up and down the screw. Its ports are on the motor and the gearbox, which hold still.
+_trimActuator = {
+    TERMINALS = { { x = 0.325, y = 0.352, exitX = 1, exitY = 0 }, { x = -0.342, y = 0.352, exitX = -1, exitY = 0 } },
+    SPRITES = { "Sprites/control_trimActuatorOff.png", "Sprites/control_trimActuatorOn.png" },
+    SLIDE = {
+        body = "Sprites/control_trimActuatorBody.png", screw = "Sprites/control_trimActuatorScrew.png",
+        nut = "Sprites/control_trimActuatorNut.png", top = 144 / 1080, bottom = 790 / 1080,
+        from = 640 / 1080, to = 290 / 1080, gap = 115 / 1080, pitch = 72 / 1080, seconds = 8,
+    },
+}
+gdsGui_schematic_setRotorSprite(_trimActuator.SPRITES[2], { isTinted = true, slide = _trimActuator.SLIDE })
 
 -- CONTROL SURFACE (FLIGHT CONTROLS): a rectangle whose outline can be redrawn, as a fuel
 -- tank's. e.surfacePositions says how many positions it has, 2 or 4 (its POSITIONS row),
@@ -1711,7 +1727,7 @@ end
 _knobArt = {
     ["POWERPLANT"] = { ["STARTER"] = _starter, ["IGNITION"] = _ignition },
     ["ICE AND RAIN PROTECTION"] = { ["PITOT HEAT"] = _pitotHeat },
-    ["FLIGHT CONTROLS"] = { ["AUTOPILOT SERVO"] = _autopilotServo },
+    ["FLIGHT CONTROLS"] = { ["AUTOPILOT SERVO"] = _autopilotServo, ["TRIM ACTUATOR"] = _trimActuator },
 }
 
 -- OIL COOLER: one tube snaking up through a finned block, in low on the left and
@@ -2891,7 +2907,7 @@ local SCHEMATIC_CATALOG = {
         -- trim and autopilot independently (trim can run with the autopilot
         -- off, and vice versa).
         { label = "TRIM ACTUATOR", abbrev = "FCTA", kind = "control", presets = { {"OFF", "ON"} },
-          gridSize = 2, componentType = "source" },
+          spritePaths = _trimActuator.SPRITES, terminals = _trimActuator.TERMINALS, gridSize = 4, componentType = "source" },
         -- Ground gust lock -- same single-item pattern as every other
         -- system's own SHUTOFF VALVE/SWITCH: the lock itself IS the
         -- control, CLOSED meaning locked (surfaces held, command chain
@@ -3142,7 +3158,8 @@ _DEMO_CIRCUITS = {
                                     positions = { "OPEN", "CLOSED" }, supply = 20,
                                     inline = { "BELLCRANK" }, link = "OPPOSITE", -- a pair of ailerons
                                     -- on the jet background's left and right elevators and its rudder, in its 1080 x 1080 drawing
-                                    servo = "AUTOPILOT SERVO", servoSpots = { { 475, 1033 }, { 605, 1033 }, { 540, 985 } } },
+                                    servo = "AUTOPILOT SERVO", servoSpots = { { 475, 1033 }, { 605, 1033 }, { 540, 985 } },
+                                    trim = "TRIM ACTUATOR" }, -- wired to a surface of its own
     ["AIR CONDITIONING"]        = { source = "BLEED AIR SOURCE", from = "PNEUMATICS", gate = "PACK VALVE", inline = { "HEAT EXCHANGER", "PACK", "WATER SEPARATOR", "CHECK VALVE" },
                                     fan = "RECIRCULATION FAN", tempController = "CABIN TEMP CONTROLLER",
                                     sink = "AIR OUTLET", supply = 45 },
@@ -3150,7 +3167,7 @@ _DEMO_CIRCUITS = {
 
 -- Bump whenever the demo's shipped content changes: a saved DEMO AIRCRAFT from
 -- another revision is rebuilt on the next launch (see love.load()).
-_DEMO_AIRCRAFT_REVISION = 47
+_DEMO_AIRCRAFT_REVISION = 48
 
 function _demoCatalogItem(systemType, label)
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
@@ -3433,6 +3450,17 @@ function _buildDemoCatalogSystem(catalogEntry)
         local c = sys.controls[#sys.controls]
         c.x, c.y = spot[1] / 1080, 0.5 + (spot[2] / 1080 - 0.5) * canvasW / canvasH
         c.voltage, c.poweredColor = src.voltage, copyList(src.poweredColor)
+    end
+    if circuit.trim then -- under the column, its surface under the elevator
+        local item, y = _demoCatalogItem(systemType, circuit.trim), 15
+        addPanelControl(item, -(gateHalf + GAP + source.gridW / 2), y)
+        local trim = sys.controls[#sys.controls]
+        trim.terminals = copyList(item.terminals)
+        trim.voltage, trim.poweredColor = src.voltage, copyList(src.poweredColor)
+        local tab = addElement(sink, gateHalf + GAP / 2, nil, y + item.terminals[1].y * item.gridSize)
+        tab.surfaceRole = "NONE"
+        table.insert(sys.wires, { id = trim.id .. "_to_" .. tab.id, fromElementId = trim.id, toElementId = tab.id,
+            fromTerminal = 1, defaultColor = gray(), connectorKind = "WIRE" })
     end
     -- A second source, below the ducts and joining them at the sink; the check valve
     -- before it keeps this air out of the pack. At the first's pressure, since sources
@@ -4906,6 +4934,7 @@ function _convertLegacySchematicSystem(sys, report)
         art = art and art[tostring(c.id):match("^(.-)_%d+$") or ""]
         if art then
             c.spritePaths = { art.SPRITES[1], art.SPRITES[2] }
+            c.terminals = art.TERMINALS and copyPorts(art.TERMINALS) or c.terminals
             c.radiusScale = (c.radiusScale or 1) * 2
             bump("updated control(s) to their artwork")
         end
@@ -16233,7 +16262,39 @@ function schematicControlSurfaceTest()
     return -10
 end
 
--- FLIGHT CONTROLS' two kinds of line: ADD CONNECTOR asks which, the line drawn next is
+-- The trim actuator's nut takes the color of the live WIRE on it, a painted one's too; with
+-- only a cable on it, or a dead wire, a live wire's yellow. Without that kind it has none.
+function schematicTrimActuatorTest()
+    local canvas, _, restore = _reshapeTestSetup("unitTestCanvasTrim")
+    local result = 1
+    local wasDark = globApp.themeIsDark
+    globApp.themeIsDark = true
+    local function shows(r, g, b)
+        local c = gdsGui_schematic_wireColorAt(canvas, "trim")
+        return c ~= nil and c[1] == r and c[2] == g and c[3] == b
+    end
+    local yellow = require("model.media.electrical").style.powered
+    if gdsGui_schematic_wireColorAt(canvas, "trim") then result = -1 end
+    gdsGui_schematic_setConnectorKinds(canvas.name, _FLIGHT_CONTROL_LINES)
+    local w = { id = "w", fromElementId = "trim", toElementId = "tank", connectorKind = "WIRE", defaultColor = { 0.95, 0.95, 0.95, 1 } }
+    canvas.wires = { w }
+    if not shows(yellow[1], yellow[2], yellow[3]) then result = -2 end
+    w.defaultColor = { 0, 0.5, 1, 1 }
+    if not shows(0, 0.5, 1) then result = -3 end
+    w.connectorKind = "CABLE"
+    if not shows(yellow[1], yellow[2], yellow[3]) then result = -4 end
+    w.connectorKind, w.defaultColor = "WIRE", { 0.55, 0.55, 0.55, 1 }
+    if not shows(yellow[1], yellow[2], yellow[3]) then result = -5 end
+    globApp.themeIsDark = false -- white mode darkens a live white, which still counts as live
+    w.defaultColor = { 0.95, 0.95, 0.95, 1 }
+    local c = gdsGui_schematic_wireColorAt(canvas, "trim")
+    if not (c[1] > 0.5 and c[1] < 0.7 and c[3] == 0) then result = -6 end
+    globApp.themeIsDark = wasDark
+    restore()
+    return result
+end
+
+-- FLIGHT CONTROLS' kinds of line: ADD CONNECTOR asks which, the line drawn next is
 -- that one, its menu changes it and undo puts it back; one with none is a cable. Elsewhere
 -- nothing asks.
 function schematicConnectorKindsTest()
@@ -16277,6 +16338,8 @@ function schematicConnectorKindsTest()
     if canvas.wires[2].connectorKind ~= "CABLE" then result = -5 end
     gdsGui_schematic_undo(canvas.name)
     if canvas.wires[2].connectorKind ~= "HYDRAULIC LINE" then result = -6 end
+    local _, wire = draw("ADD CONNECTOR", "WIRE")
+    if #canvas.wires ~= 4 or wire.connectorKind ~= "WIRE" or not offered(line):find("CHANGE TO WIRE", 1, true) then result = -9 end
     restore()
     for _, entry in ipairs(SCHEMATIC_CATALOG) do
         if (entry.connectorKinds ~= nil) ~= (entry.system == "FLIGHT CONTROLS") then return -7 end
@@ -17121,11 +17184,13 @@ function demoAircraftCircuitsTest()
         local isCabin = sys.systemType == "PRESSURIZATION"
         local hasFan = _DEMO_CIRCUITS[sys.systemType].fan ~= nil
         local hasIceDetector = _DEMO_CIRCUITS[sys.systemType].iceDetector ~= nil
+        local trim = _DEMO_CIRCUITS[sys.systemType].trim
         local numElements = branches and 6 + #branches or isFire and 8 or isCabin and 4
             or (hasIceDetector and 4 or hasFan and 3 or 2) + #(_DEMO_CIRCUITS[sys.systemType].inline or {}) -- plus a cabin temp controller, or an ice detector and its light
             + (_DEMO_CIRCUITS[sys.systemType].link and 2 or 0) -- a bellcrank's second surface, and an elevator
+            + (trim and 1 or 0) -- the trim actuator's own surface
         if #sys.elements ~= numElements or #sys.controls ~= ((isFire or isCabin or hasFan) and 2 or 1) + #(_DEMO_CIRCUITS[sys.systemType].switches or {})
-               + #(_DEMO_CIRCUITS[sys.systemType].servoSpots or {})
+               + #(_DEMO_CIRCUITS[sys.systemType].servoSpots or {}) + (trim and 1 or 0)
            or #sys.wires ~= numElements - (hasIceDetector and 2 or (isFire or isCabin) and 1 or 0) then return -100 - i end
         for _, item in ipairs((isFire or isCabin) and SCHEMATIC_CATALOG[i].items or {}) do
             local count = 0
@@ -17140,6 +17205,7 @@ function demoAircraftCircuitsTest()
             types[e.id] = e.componentType
             if e.spritePath == _pressureGauge.BODY then gauge = gauge or e
             elseif _thermalDisc.isDisc(e) then -- on the bottle's side of the gate
+            elseif trim and e == sys.elements[#sys.elements] then -- the trim actuator's
             elseif e.componentType == "sink" or sys.systemType == "ELECTRICAL" and e ~= source then table.insert(sinks, e) end
         end
         if not source.voltage or not source.poweredColor or hasGauge ~= (gauge ~= nil) then return -150 - i end
@@ -17934,13 +18000,15 @@ function schematicKnobArtTest(systemType, label)
     for _ = 1, 2 do _convertLegacySchematicSystem(sys, function() end) end
     if not starter.spritePaths or starter.spritePaths[2] ~= art.SPRITES[2]
        or math.abs(starter.radiusScale - 0.4) > 1e-9 or starter.detentIndex ~= 1 then return -2 end
+    if #(starter.terminals or {}) ~= #(art.TERMINALS or {}) or starter.terminals and starter.terminals == art.TERMINALS then return -5 end
     local demo
     for _, c in ipairs(_buildDemoCatalogSystem({ system = systemType }).controls) do
         if c.id == label .. "_1" then demo = c end
     end
     if not demo or demo.spritePaths[1] ~= art.SPRITES[1] then return -3 end
     for _, path in ipairs({ art.SPRITES[1], art.SPRITES[2], _starter.TOOTH, _ignition.LIT, _ignition.SPARK, _pitotHeat.HOT, _pitotHeat.GLOW,
-        _autopilotServo.SWING.plate, _autopilotServo.SWING.gap, _autopilotServo.SWING.arm, _autopilotServo.SWING.rod }) do
+        _autopilotServo.SWING.plate, _autopilotServo.SWING.gap, _autopilotServo.SWING.arm, _autopilotServo.SWING.rod,
+        _trimActuator.SLIDE.body, _trimActuator.SLIDE.screw, _trimActuator.SLIDE.nut }) do
         if not love.filesystem.getInfo(path) then return -4 end
     end
     return 1
@@ -19996,6 +20064,16 @@ gdsGui_unitTests_registerSuite("app", function()
     gdsGui_dev_testExecute {["id"]="schematicAutopilotServo_convertsToServo",
         ["funcName"]={"schematicKnobArtTest"},
         ["funcParameters"]={"FLIGHT CONTROLS", "AUTOPILOT SERVO"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicTrimActuator_convertsToJackscrew",
+        ["funcName"]={"schematicKnobArtTest"},
+        ["funcParameters"]={"FLIGHT CONTROLS", "TRIM ACTUATOR"},
+        ["funcExpctOutput"]={1}}
+
+    gdsGui_dev_testExecute {["id"]="schematicTrimActuator_nutTakesItsWiresColor",
+        ["funcName"]={"schematicTrimActuatorTest"},
+        ["funcParameters"]={0},
         ["funcExpctOutput"]={1}}
 
     gdsGui_dev_testExecute {["id"]="schematicWindshieldHeat_panesAndFullWidth",

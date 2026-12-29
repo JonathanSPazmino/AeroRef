@@ -3277,6 +3277,14 @@ end
 --              plate around it; arm upright, in its own colors, its pivot at x, y and its tip
 --              r above; rod, tinted, reaches the right edge from the tip, its eye at rodX,
 --              the middle of its height; seconds is one swing there and back
+--   slide      (optional) a control's nut riding up and down a screw as it runs, and still,
+--              midway, while it doesn't; these parts replace the body sprite likewise:
+--              { body =, screw =, nut =, top =, bottom =, from =, to =, gap =, pitch =,
+--              seconds = }. body is what stays put, tinted; screw its thread, tinted, the
+--              full height of its art and repeating every pitch, seen from top to bottom but
+--              for gap either side of the nut; nut, white, drawn at mid-height, goes between
+--              from and to in the color of the wire on the control (see _pipes.wireColorAt);
+--              seconds is one trip there and back
 --   isTinted   (optional) draws in its own resolved color instead of gray
 --   halo       (optional) { x =, y =, rx =, ry =, color = {r, g, b} }: a soft light
 --              behind the body while running
@@ -7459,11 +7467,30 @@ function _pipes.drawSwing(swing, seconds, ew, eh, r, g, b, a)
     love.graphics.draw(rod, _pipes.swingQuad, (left - 0.5) * ew, (swing.y - swing.r * math.cos(angle) - 1) * eh, 0, ew / iw, eh / ih)
 end
 
+-- A setRotorSprite spec's slide, in a box centered on the origin. nutColor: { r, g, b }.
+function _pipes.drawSlide(slide, seconds, ew, eh, r, g, b, a, nutColor)
+    _drawElementSprite(slide.body, -ew / 2, -eh / 2, ew, eh, r, g, b, a)
+    local nutY = (slide.from + slide.to) / 2 + (slide.to - slide.from) / 2 * math.sin(seconds * 2 * math.pi / slide.seconds)
+    local screw = _loadElementSprite(slide.screw)
+    local iw, ih = screw:getDimensions()
+    local phase = nutY % slide.pitch -- a turning thread moves along with its nut
+    _pipes.slideQuad = _pipes.slideQuad or love.graphics.newQuad(0, 0, 1, 1, 1, 1)
+    for _, part in ipairs({ { slide.top, nutY - slide.gap }, { nutY + slide.gap, slide.bottom } }) do
+        if part[2] > part[1] then
+            _pipes.slideQuad:setViewport(0, (part[1] - phase) * ih, iw, (part[2] - part[1]) * ih, iw, ih)
+            love.graphics.setColor(r, g, b, a)
+            love.graphics.draw(screw, _pipes.slideQuad, -ew / 2, (part[1] - 0.5) * eh, 0, ew / iw, eh / ih)
+        end
+    end
+    _drawElementSprite(slide.nut, -ew / 2, (nutY - 1) * eh, ew, eh, nutColor[1], nutColor[2], nutColor[3], a)
+end
+
 -- The moving and lit parts of a setRotorSprite body: its halo (isUnder, before the
 -- body), else its glow and blades. A stage is a drum seen side on, so a blade
 -- at angle t sits at r * sin(t) and shows cos(t) of its depth; those facing away
 -- are hidden. path: the body sprite, e.spritePath if nil. Does nothing for any other.
-function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, path)
+-- nutColor: for a slide, white if nil.
+function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, path, nutColor)
     local spec = _pipes.rotors[path or e.spritePath or ""]
     if not spec or (isUnder and not (isRunning and spec.halo)) then return end
     local seconds = _pipes.rotorTime[e] or 0
@@ -7493,6 +7520,7 @@ function _pipes.drawRotor(e, ex, ey, ew, eh, r, g, b, a, isRunning, isUnder, pat
             g, b = r, r
         end
         if spec.swing then _pipes.drawSwing(spec.swing, seconds, ew, eh, r, g, b, a) end
+        if spec.slide then _pipes.drawSlide(spec.slide, seconds, ew, eh, r, g, b, a, nutColor or { 1, 1, 1 }) end
         for _, wheel in ipairs(spec.wheels or {}) do
             local image = _loadElementSprite(wheel.sprite)
             local iw, ih = image:getDimensions()
@@ -8838,9 +8866,10 @@ function gdsGui_schematic_setPipeConnectors(canvasName, noun, name)
 end
 
 -- For a canvas whose connectors come in more than one kind, each with its own look;
--- call after setPipeConnectors, which clears it. kinds: { { name =, isCable =,
+-- call after setPipeConnectors, which clears it. kinds: { { name =, isCable =, isWire =,
 -- liveColor = }, ... } or nil. A connector's own is w.connectorKind, a kind's name;
--- without one it's the first. Each is drawn as a
+-- without one it's the first. One with isWire is a single electrical wire (see
+-- _pipes.drawKindWire); any other is drawn as a
 -- pair, a supply line and its return (see _pipes.drawPair): twisted cables if isCable,
 -- otherwise pipes. bendSprite (optional) is a pulley, seen face on, that it runs round at
 -- each bend, turning as the cable slides. liveColor (optional): what a live but white one
@@ -8891,15 +8920,38 @@ function gdsGui_schematic_internal_onConnectorKindChosen(canvasName, index, opti
     canvas.nextConnectorKind = optionText
 end
 
--- A white is live (gray is dead), and shows as its kind's own live color.
+-- A white is live (gray is dead), and shows as its kind's own live color. Both as the
+-- theme draws them: white mode darkens every color.
 function _pipes.isLiveWhite(r, g, b)
-    return math.min(r, g, b) > 0.85
+    return math.min(r, g, b) > 0.85 * (globApp.themeIsDark == false and _LIGHT_MODE_COLOR_DARKEN or 1)
 end
 
 function _pipes.kindColor(canvas, w, r, g, b)
     local kind = _pipes.kindOf(canvas, w)
-    if kind and kind.liveColor and _pipes.isLiveWhite(r, g, b) then return unpack(kind.liveColor, 1, 3) end
+    if kind and kind.liveColor and _pipes.isLiveWhite(r, g, b) then
+        r, g, b = _themedPaletteColor(unpack(kind.liveColor, 1, 3))
+    end
     return r, g, b
+end
+
+-- What a control or element lit by its wire shows: the color of the live isWire connector
+-- on it, or with none, a live one's. nil on a canvas without that kind.
+function _pipes.wireColorAt(canvas, id, signature)
+    for _, w in ipairs(canvas.connectorKinds and canvas.wires or {}) do
+        if (w.fromElementId == id or w.toElementId == id) and _pipes.kindOf(canvas, w).isWire then
+            local r, g, b = _pipes.kindColor(canvas, w, gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", w.id, signature))
+            if _pipes.looksPowered(r, g, b) then return { r, g, b } end
+        end
+    end
+    for _, kind in ipairs(canvas.connectorKinds or {}) do
+        if kind.isWire then return { _themedPaletteColor(unpack(kind.liveColor, 1, 3)) } end
+    end
+    return nil
+end
+
+-- For the app layer's tests: the above, in the canvas's current state.
+function gdsGui_schematic_wireColorAt(canvas, id)
+    return _pipes.wireColorAt(canvas, id)
 end
 
 -- flowStyle: the current system's medium's own flow table (model/media/*.lua
@@ -10678,11 +10730,11 @@ end
 
 -- What a plan's lineKind is: set for a line that draws by itself, over the pipes.
 function _pipes.planKind(canvas, w)
-    return _pipes.lineKindOf(canvas, w) or (_pipes.isPair(canvas, w) and _pipes.kindOf(canvas, w).name) or nil
+    return _pipes.lineKindOf(canvas, w) or (canvas.connectorKinds and _pipes.kindOf(canvas, w).name) or nil
 end
 
 function _pipes.isPair(canvas, w)
-    return canvas.connectorKinds ~= nil and not _pipes.lineKindOf(canvas, w)
+    return canvas.connectorKinds ~= nil and not _pipes.kindOf(canvas, w).isWire and not _pipes.lineKindOf(canvas, w)
 end
 
 local function _computeWirePlans(canvas)
@@ -11938,12 +11990,8 @@ function _pipes.drawPairTree(canvas, e, planFor, r, g, b, isHalo)
     draw(offset, 1, 1)
 end
 
-function _pipes.drawPair(canvas, w, plan, signature)
-    local pair, kind = _pipes.PAIR, _pipes.kindOf(canvas, w)
-    local full = _pipes.pairFull(canvas, w)
-    if canvas.selectedWireId == w.id then
-        _pipes.drawSelection(canvas, plan, full * (pair.WIDTH + pair.OFFSET * 2))
-    end
+-- The colors a connector with a kind shows: several when more than one source feeds it.
+function _pipes.kindColors(canvas, w, signature)
     local colors = {}
     local sequence = gdsGui_schematic_resolveColorSequence(canvas.name, "wire", w.id, signature)
     if sequence then
@@ -11952,6 +12000,50 @@ function _pipes.drawPair(canvas, w, plan, signature)
         local r, g, b = _colorBlend.resolve(w, gdsGui_schematic_resolveDisplayColor(canvas.name, "wire", w.id, signature))
         colors[1] = { _pipes.kindColor(canvas, w, r, g, b) }
     end
+    return colors
+end
+
+-- A connector whose kind has isWire: one insulated wire, a dark edge setting it off from
+-- what it crosses, or bands of its colors when it has several. Sizes are multiples of a
+-- pipe's full width.
+_pipes.KIND_WIRE = { WIDTH = 0.4, EDGE = 0.68, BAND = 1.1 }
+function _pipes.drawKindWire(canvas, w, plan, signature)
+    local wire, full = _pipes.KIND_WIRE, _pipes.pairFull(canvas, w)
+    if canvas.selectedWireId == w.id then _pipes.drawSelection(canvas, plan, full * wire.EDGE) end
+    local colors, pieces = _pipes.kindColors(canvas, w, signature), _pipes.pathPieces(canvas, plan)
+    local r, g, b = colors[1][1], colors[1][2], colors[1][3]
+    if _glow.applies(canvas, r, g, b) then
+        _glow.capture(function()
+            love.graphics.setColor(r, g, b, 1)
+            _pipes.strokePieces(pieces, full * wire.WIDTH * _glow.WIRE_WIDTH)
+        end)
+    end
+    love.graphics.setColor(r * 0.35, g * 0.35, b * 0.35, 1)
+    _pipes.strokePieces(pieces, full * wire.EDGE)
+    love.graphics.setColor(r, g, b, 1)
+    _pipes.strokePieces(pieces, full * wire.WIDTH)
+    local band = full * wire.BAND
+    for _, piece in ipairs(#colors > 1 and pieces or {}) do
+        for n = math.floor(piece.d0 / band), math.floor((piece.d0 + piece.len) / band) do
+            local t0, t1 = math.max(0, n * band - piece.d0), math.min(piece.len, (n + 1) * band - piece.d0)
+            if t1 - t0 > 0.01 then
+                local c = colors[n % #colors + 1]
+                love.graphics.setColor(c[1], c[2], c[3], 1)
+                _pipes.strokePiece(piece, t0, t1)
+            end
+        end
+    end
+    love.graphics.setLineWidth(1)
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+function _pipes.drawPair(canvas, w, plan, signature)
+    local pair, kind = _pipes.PAIR, _pipes.kindOf(canvas, w)
+    local full = _pipes.pairFull(canvas, w)
+    if canvas.selectedWireId == w.id then
+        _pipes.drawSelection(canvas, plan, full * (pair.WIDTH + pair.OFFSET * 2))
+    end
+    local colors = _pipes.kindColors(canvas, w, signature)
     local side = _pipes.supplyOffset(canvas, w)
     local supply, back = _pipes.sidePieces(canvas, plan, side), _pipes.sidePieces(canvas, plan, -side)
     local r, g, b = colors[1][1], colors[1][2], colors[1][3]
@@ -12114,10 +12206,11 @@ local function _drawControl(canvas, c, signature)
         end
         if spritePath then
             local rotor = _pipes.rotors[spritePath]
-            if not (rotor and rotor.swing) then
+            if not (rotor and (rotor.swing or rotor.slide)) then
                 _drawElementSprite(spritePath, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, c.rotation)
             end
-            _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath)
+            _pipes.drawRotor(c, cx - artW, cy - artH, artW * 2, artH * 2, rr, gg, bb, aa, true, false, spritePath,
+                rotor and rotor.slide and _pipes.wireColorAt(canvas, c.id, signature))
         else
             love.graphics.setColor(rr, gg, bb, aa)
             love.graphics.circle("line", cx, cy, rad)
@@ -12444,7 +12537,8 @@ function gdsGui_schematic_draw(pageName)
                 local plan = wirePlans[w.id]
                 if plan and plan.lineKind and wireVisible(plan) then
                     if _pipes.lineKindOf(canvas, w) then _pipes.drawTube(canvas, w, plan)
-                    else _pipes.drawPair(canvas, w, plan, signature) end
+                    elseif plan.isPair then _pipes.drawPair(canvas, w, plan, signature)
+                    else _pipes.drawKindWire(canvas, w, plan, signature) end
                 end
             end
             -- Direction arrow (see _pipes.drawDirectionArrow) and leak spray
@@ -14193,7 +14287,7 @@ function gdsGui_schematic_update(dt)
         elseif canvas.mode == "design" then
             for _, c in ipairs(canvas.controls) do
                 local spec = c.spritePaths and _pipes.rotors[c.spritePaths[c.detentIndex + 1] or ""]
-                if spec and (spec.isSparking or spec.pulseDepth or spec.swing) then _pipes.rotorTime[c] = nil end
+                if spec and (spec.isSparking or spec.pulseDepth or spec.swing or spec.slide) then _pipes.rotorTime[c] = nil end
             end
         end
         if canvas.page ~= activePageName then goto continue end

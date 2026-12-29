@@ -207,7 +207,7 @@ distinct *identity* per system, not just functional cues:
    element actually shows up in the free showcase, not just reachable from the catalog.
 
 These catalog elements still draw as plain circles/rectangles and need their own artwork
-(38 elements, 44 catalog items; checked ones are done: 35 of 38, 3 left). OXYGEN, FIRE PROTECTION,
+(38 elements, 44 catalog items; checked ones are done: 36 of 38, 2 left). OXYGEN, FIRE PROTECTION,
 PRESSURIZATION, FUEL, POWERPLANT, AIR CONDITIONING and ICE AND RAIN PROTECTION are finished. DUCT (PNEUMATICS, ICE AND RAIN PROTECTION) dropped off this list — renamed to
 DUCT MANIFOLD and confirmed it already gets the same procedurally-generated tube-split graphic
 every other MANIFOLD does (same componentType "path" + shapeType "rect" + no sprite signature
@@ -289,7 +289,11 @@ bellcrank, 6 x 6; its LINK, SAME or OPPOSITE, makes the surfaces on its two cabl
 library's `setTiltingSprite`), in the demo between two ailerons (`_DEMO_AIRCRAFT_REVISION` 46).
 CONTROL COLUMN (FLIGHT CONTROLS) is done: yoke, column from the side, center stick and the view from above presented, user
 settled on the yoke with its column and base below, 6 x 6. A tap in control mode shows four arrows round it (the library's `_nudge`),
-each press a fifth of the way; surfaces follow by their MOVES AS (`_column`, `_surface.role`), `_DEMO_AIRCRAFT_REVISION` 47:
+each press a fifth of the way; surfaces follow by their MOVES AS (`_column`, `_surface.role`), `_DEMO_AIRCRAFT_REVISION` 47.
+TRIM ACTUATOR (FLIGHT CONTROLS) is done: jackscrew, trim tab and trim wheel presented, user picked the jackscrew, 4 x 4, its nut
+riding the screw in control mode in the color of the WIRE on it (`_trimActuator`, the library's `slide` and `wireColorAt`), with
+ports on its motor and gearbox. WIRE is FLIGHT CONTROLS' third connector, for electrically powered controls: a single line,
+ELECTRICAL's yellow when live (`isWire`, `_pipes.drawKindWire`). The demo's drives a surface of its own (`_DEMO_AIRCRAFT_REVISION` 48):
 - [x] ANTI-ICE OUTLET (ICE AND RAIN PROTECTION)
 - [x] AUTOPILOT SERVO (FLIGHT CONTROLS)
 - [x] BELLCRANK (FLIGHT CONTROLS)
@@ -325,7 +329,7 @@ each press a fifth of the way; surfaces follow by their MOVES AS (`_column`, `_s
 - [x] TEST SWITCH (FIRE PROTECTION)
 - [x] THERAPEUTIC MASK (OXYGEN)
 - [x] THERMAL DISCHARGE INDICATOR (FIRE PROTECTION)
-- [ ] TRIM ACTUATOR (FLIGHT CONTROLS)
+- [x] TRIM ACTUATOR (FLIGHT CONTROLS)
 - [x] WATER SEPARATOR (AIR CONDITIONING)
 - [x] WINDSHIELD HEAT (ICE AND RAIN PROTECTION)
 

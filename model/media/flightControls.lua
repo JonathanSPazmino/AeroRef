@@ -5,8 +5,8 @@
 -- follows. Registered under the exact "FLIGHT CONTROLS" systemType string
 -- SCHEMATIC_CATALOG/SYSTEM_THUMBNAILS already use in main.lua.
 --
--- Its lines are cables or hydraulic lines (main.lua's _FLIGHT_CONTROL_LINES), which
--- differ only in looks: both carry FORCE.
+-- Its lines are cables, hydraulic lines or wires (main.lua's _FLIGHT_CONTROL_LINES),
+-- which differ only in looks: all carry FORCE.
 --
 -- No pipeConnectors on this system's own SCHEMATIC_CATALOG entry -- a
 -- control column/cable/servo/surface signal chain is a plain WIRE
