@@ -14,6 +14,24 @@ standalone purchase.
   `simulatePurchaseAllSystemsPressed`, main.lua). Revises this doc's earlier "no bundle option"
   call. Exact per-system/bundle price TBD — decided when the app is ready to ship, not before.
 
+## Pick up here (on the Mac, as of 2026-12-31)
+Done and pushed: a system that's no longer owned opens view only, and the StoreKit 2 bridge is written and tested
+against a stand-in for StoreKit. It isn't in the LÖVE Xcode project yet, so refunds don't lock anything so far.
+1. [ ] Pull `master` in AeroRef
+2. [ ] Commit or back up `~/softDev/love2d_AeroRef`, which is only on the Mac
+3. [ ] Install the bridge there: open Claude Code in that folder and have it follow the install steps in AeroRef's
+       `devAdmin/ios/README.md` (it replaces the StoreKit 1 code in `src/common/ios.mm`)
+4. [ ] Pack and inject the app so the build has the new `main.lua`, and build it in Xcode
+5. [ ] Run it with `AeroRef.storekit` selected and go through the test checklist in that README, refunds first
+6. [ ] Then check off "Native half of the above" in §1
+
+Can be done on either computer:
+- [ ] **Before release:** with purchases turned off on a device (parental controls), the paywall falls back to the
+      simulated purchase and unlocks the system for free (`purchaseSchematicPressed`, `purchaseAllSystemsPressed`,
+      `_openSchematicPaywall`). On iOS it should say purchases aren't allowed; keep the simulation for desktop
+- [ ] Two GUI tests are both named `gdsGui_general_isTouchInSafeArea(correct)_test`, so the second never runs:
+      rename one (`unitTests_gdsGuiLib.lua`)
+
 ## 0. Build the OXYGEN system (new, free-tier anchor)
 - [x] Design its catalog: SOURCE (OXYGEN TANK, bottle/generator), PATH (MANIFOLD, reusing the
       existing generated tube-split pattern), GATE (SHUTOFF VALVE, reusing SWITCH sprites), SINK
@@ -439,13 +457,14 @@ its dot at the AIRSPEED set in control mode and its curve steeper with GAIN, now
       rare and its handling (`gdsGui_choiceMenu_open` with the error message) is the same simple
       alert path already proven for every other failure message in this codebase.
 - [ ] Create one non-consumable In-App Purchase product per paid `SCHEMATIC_CATALOG` systemType in App
-      Store Connect (no bundle product — à la carte only, per the pricing decision above; count is
+      Store Connect, plus one for the BUY ALL SYSTEMS bundle, per the pricing decision above (count is
       whatever the catalog currently has, not a fixed number — see the stale "5" note above), ids
       matching `AeroRef.storekit`'s own `productID` fields exactly
 - [ ] Sandbox-test purchase, restore, and failure/cancel flows on-device against the REAL App Store
       Connect products above (distinct from the local `.storekit` pass two items up, which is done)
       — before anything else here matters
-- [ ] Receipt validation: on-device/local-flag is fine for this scale — make the call explicitly
+- [ ] Receipt validation: the StoreKit 2 bridge has StoreKit verify each purchase on the device, which is enough at
+      this scale — check this off once it's installed
 - [x] Price tier decision — separate per-system price, à la carte, no bundle (OXYGEN free); exact
       numbers TBD at ship time
 
