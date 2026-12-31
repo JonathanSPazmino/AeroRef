@@ -10717,25 +10717,15 @@ function love.load()
     -- can succeed for any system. Absent entirely off iOS (or before the
     -- native StoreKit bridge is linked at all), same guard every other
     -- love.system.* custom binding in this file already uses.
+    -- It also starts the bridge's own check of what the user owns, which arrives as an
+    -- "entitlements" event (see _handleIAPTransaction); nothing is restored here, since that
+    -- can bring up a sign-in prompt.
     if love.system.iapRequestProducts then
         local ids = { _IAP_BUNDLE_PRODUCT_ID }
         for _, systemType in ipairs(_paidSystemTypes()) do
             table.insert(ids, _iapProductIdForSystemType(systemType))
         end
         love.system.iapRequestProducts(ids)
-    end
-
-    -- Launch-time StoreKit sync (TODO.md §1) -- a reinstall/new device has
-    -- no local appSettings.entitlements at all, so without this a past
-    -- non-consumable purchase would silently look un-owned until the user
-    -- thinks to go find the RESTORE PURCHASES row themselves. Silent same
-    -- as restorePurchasesPressed's own underlying call -- only
-    -- _iapRestoreIsUserInitiated being false here is what keeps this from
-    -- popping a "Restore complete." dialog on every single boot (see
-    -- _handleIAPTransaction).
-    if love.system.iapRestorePurchases then
-        _iapRestoreIsUserInitiated = false
-        love.system.iapRestorePurchases()
     end
 
     -- Loads the aircraft/systems store (see _loadSchematicStoreSafely for the
@@ -13731,13 +13721,8 @@ _paywallPreview = nil
 -- ever consults it after already confirming iapCanMakePayments() is true.
 _iapProductInfo = {}
 
--- True only while a restore is in flight because the user tapped Settings'
--- RESTORE PURCHASES row (restorePurchasesPressed) -- false for love.load's
--- own silent launch-time sync call. _handleIAPTransaction reads this to
--- decide whether a restorefinished/restorefailed event deserves an alert:
--- the user-tapped case should always confirm one way or the other, but the
--- launch-time sync firing a "Restore complete." dialog on every single
--- boot (most of which restore nothing at all) would be obnoxious.
+-- True only while a restore is in flight because the user tapped Settings' RESTORE PURCHASES
+-- row (restorePurchasesPressed): _handleIAPTransaction only says how a restore went if so.
 _iapRestoreIsUserInitiated = false
 
 -- Layout constants for the hero-preview rect createSchematicPaywallObjects/
@@ -13908,11 +13893,11 @@ function _grantEntitlement(systemType)
     _syncViewOnly()
 end
 
--- Everything the App Store says the user owns now, as product ids: each paid system is unlocked
+-- Everything the App Store says the user owns now, "id,id,...": each paid system is unlocked
 -- or locked to match, so one refunded on its own stays unlocked while the bundle still covers it.
 function _applyOwnedProducts(productIds)
     local owned = {}
-    for _, productId in ipairs(productIds) do
+    for productId in productIds:gmatch("[^,]+") do
         local systemType = _iapSystemTypeForProductId(productId)
         if systemType then owned[systemType] = true end
     end
@@ -14268,12 +14253,14 @@ function viewOnlySystemTest()
         _saveCurrentSystem()
         local recordUntouched = sys.elements[1].label == "BOX" and sys.flightSeen == nil
 
-        _applyOwnedProducts({ _IAP_BUNDLE_PRODUCT_ID })
+        _handleIAPTransaction({ status = "entitlements", productId = _IAP_BUNDLE_PRODUCT_ID })
         local bundleUnlocks = not canvas.viewOnly and _isSystemTypeEntitled(paidType) and canvas.elements[1].label == "BOX"
         canvas.elements[1].label = "EDITED"
-        _applyOwnedProducts({ _iapProductIdForSystemType(otherType) })
+        _handleIAPTransaction({ status = "entitlements",
+            productId = _iapProductIdForSystemType(otherType) .. "," .. _iapProductIdForSystemType(_paidSystemTypes()[3]) })
         local refundKeepsWork = canvas.viewOnly == true and sys.elements[1].label == "EDITED"
-            and _isSystemTypeEntitled(otherType) and not _isSystemTypeEntitled(paidType)
+            and _isSystemTypeEntitled(otherType) and _isSystemTypeEntitled(_paidSystemTypes()[3])
+            and not _isSystemTypeEntitled(paidType)
         return opensToView, staysOutOfEdit, tapOnlyPans, recordUntouched, bundleUnlocks, refundKeepsWork
     end) }
     _saveSchematicStore = realSave
@@ -14518,8 +14505,13 @@ function _handleIAPTransaction(event)
             local landSystemId = _paywallTargetSystemId
             _landOnUnlockedSystem(landSystemType, landSystemId)
         end
-    elseif event.status == "entitlements" and event.productIds then
-        _applyOwnedProducts(event.productIds)
+    elseif event.status == "entitlements" then
+        _applyOwnedProducts(event.productId or "")
+    elseif event.status == "pending" then
+        gdsGui_choiceMenu_open("This purchase is waiting for approval. The system unlocks once it's approved.",
+            {"OK"}, nil, nil)
+    elseif event.status == "restorecancelled" then
+        _iapRestoreIsUserInitiated = false
     elseif event.status == "failed" then
         gdsGui_choiceMenu_open("Purchase failed" .. (event.errorMessage and (": " .. event.errorMessage) or "."),
             {"OK"}, nil, nil)
