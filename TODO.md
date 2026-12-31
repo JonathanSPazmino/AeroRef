@@ -517,7 +517,11 @@ its dot at the AIRSPEED set in control mode and its curve steeper with GAIN, now
       8. [x] ALTITUDE: a slider; the cabin can't go above it, and its sheet says who needs oxygen
       9. [x] ICE: ON or OFF; icing for every ICE DETECTOR
       10. [x] FIRE: starts or clears a fire at the FIRE DETECTORs
-- [ ] Demo aircraft: add flaps to FLIGHT CONTROLS, which has none, so its dock doesn't show FLAPS (not yet approved)
+- [x] Demo aircraft: FLIGHT CONTROLS has a pair of flaps, which the dock's FLAPS moves
+- [x] Demo aircraft: FLIGHT CONTROLS' parts sit where they'd be on the jet background (`places` and `routes` in `_DEMO_CIRCUITS`)
+- [x] FLIGHT CONTROLS: a CONTROL SURFACE has a TRIM TAB row, ON or OFF; ON gives it a port of its own for any kind of connector, and power or a TRIM ACTUATOR moves it
+- [x] FLIGHT CONTROLS: RUDDER, RUDDER PEDALS and TILLER have their artwork, in the menu and the demo; left and right arrows move the pedals, the rudder with them, and the tiller (`_steering`)
+- [x] FLIGHT CONTROLS: CONTROL LOCK is no longer in the catalog; it's a padlock beside the CONTROL COLUMN's arrows in control mode (`_column.setLock`)
 
 ## 5. Compliance & store readiness
 - [ ] Remove the TESTING (DEV ONLY) settings before release, including `_devDemoEditUnlocked` and its saved

@@ -1513,14 +1513,17 @@ end
 _shapePoly.TRAVEL_RATE = 0.3
 _shapePoly.TRAVEL_COLOR = { 0.20, 0.85, 0.35 }
 _shapePoly.travelNow = setmetatable({}, { __mode = "k" }) -- element -> { value, time }; never saved
-function _shapePoly.easedTravel(e, now)
-    local state = _shapePoly.travelNow[e]
+_shapePoly.tabNow = setmetatable({}, { __mode = "k" }) -- the same, for its trim tab
+-- isTab: how far its trim tab has moved (e.tabTravel) instead.
+function _shapePoly.easedTravel(e, now, isTab)
+    local states, travel = isTab and _shapePoly.tabNow or _shapePoly.travelNow, isTab and e.tabTravel or e.travel
+    local state = states[e]
     if not state then
-        state = { value = e.travel }
-        _shapePoly.travelNow[e] = state
+        state = { value = travel }
+        states[e] = state
     end
     local step = _shapePoly.TRAVEL_RATE * math.max(0, now - (state.time or now))
-    state.value = state.value + math.max(-step, math.min(step, e.travel - state.value))
+    state.value = state.value + math.max(-step, math.min(step, travel - state.value))
     state.time = now
     return state.value
 end
@@ -1607,6 +1610,41 @@ function _shapePoly.drawTravel(canvas, e)
     _shapePoly.drawHinge(length * 0.3, size)
     love.graphics.pop()
     love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- The trim tab of an element that travels (e.tabTravel, set by the app: 0 to 1; nil for no
+-- tab): a panel let into the middle of its free edge, the one across from its hinges, with
+-- a band over it like the body's own, from that edge in.
+_shapePoly.TAB_COLOR = { 1, 0.72, 0.16 }
+_shapePoly.ACROSS = { TOP = "BOTTOM", BOTTOM = "TOP", LEFT = "RIGHT", RIGHT = "LEFT" }
+function _shapePoly.drawTab(canvas, e)
+    local travel = _shapePoly.easedTravel(e, love.timer.getTime(), true)
+    local ex, ey, ew, eh = _elementPixelRect(canvas, e)
+    local p = _shapePoly.parse(_shapePoly.pointsOf(canvas, e))
+    local x, y, angle, length, depth = _shapePoly.hingeFrame(p, ew, eh, _shapePoly.ACROSS[e.hingeSide] or "BOTTOM")
+    local w, h = length * 0.44, depth * 0.34
+    local rim = math.max(0.75, h * 0.12)
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    love.graphics.translate(x, y)
+    love.graphics.rotate(angle)
+    love.graphics.setColor(0.05, 0.05, 0.05, 1)
+    love.graphics.rectangle("fill", -w / 2 - rim, 0, w + rim * 2, h + rim)
+    love.graphics.setColor(0.78, 0.78, 0.78, 1)
+    love.graphics.rectangle("fill", -w / 2, 0, w, h)
+    love.graphics.setColor(_shapePoly.TAB_COLOR[1], _shapePoly.TAB_COLOR[2], _shapePoly.TAB_COLOR[3], 1)
+    love.graphics.rectangle("fill", -w / 2, 0, w, h * travel)
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- A port in the middle of one of e's sides ("TOP", ...), as hingeFrame picks it.
+function _shapePoly.sidePort(canvas, e, side)
+    local p = _shapePoly.parse(_shapePoly.pointsOf(canvas, e))
+    local ew, eh = e.w * canvas.contentW, e.h * canvas.contentH
+    local x, y, angle = _shapePoly.hingeFrame(p, ew, eh, side)
+    return { x = x / ew, y = y / eh, exitX = math.sin(angle), exitY = -math.cos(angle) }
 end
 
 -- Reshape-mode affordance: a square handle on every draggable corner.
@@ -2025,15 +2063,24 @@ end
 -- Index of anchor's terminal nearest the pixel point — how a wire picks
 -- which terminal it attaches to: whichever one the user drags/drops it
 -- closest to. nil for an anchor without terminals.
-function _terminals.nearest(canvas, anchor, px, py)
+-- skipsNodes: leaves out a terminal with a circuit of its own (its `node`: a trim tab's),
+-- which a wire only goes on when the user puts it there.
+function _terminals.nearest(canvas, anchor, px, py, skipsNodes)
     if not anchor.terminals then return nil end
     local best, bestDistSq
-    for i in ipairs(anchor.terminals) do
+    for i, t in ipairs(anchor.terminals) do
         local tx, ty = _terminals.point(canvas, anchor, i)
         local distSq = (tx - px) * (tx - px) + (ty - py) * (ty - py)
-        if not bestDistSq or distSq < bestDistSq then best, bestDistSq = i, distSq end
+        if not (skipsNodes and t.node) and (not bestDistSq or distSq < bestDistSq) then best, bestDistSq = i, distSq end
     end
     return best
+end
+
+-- The id of the circuit a wire on anchor's terminal `index` is part of: anchor's own, but
+-- for a terminal with its own `node` (see model/graph.lua, which names it the same way).
+function gdsGui_schematic_terminalNodeId(anchor, index)
+    local t = index and anchor.terminals and anchor.terminals[index]
+    return t and t.node and anchor.id .. "#" .. t.node or anchor.id
 end
 
 -- Where one end of a wire meets its anchor: x, y, the anchor to clamp the
@@ -2186,6 +2233,7 @@ function _shapePoly.reseatPorts(ports, p, np, minC, minR)
     for i, t in ipairs(ports) do
         local c, r, outC, outR = _shapePoly.nearestOutlinePoint(np, (t.x + 0.5) * p.cols - minC, (t.y + 0.5) * p.rows - minR)
         moved[i] = _shapePoly.portAt(np, c, r, outC, outR)
+        moved[i].name, moved[i].node = t.name, t.node
     end
     return moved
 end
@@ -2195,7 +2243,7 @@ function _shapePoly.mirroredPorts(ports)
     if not ports then return nil end
     local mirrored = {}
     for i, t in ipairs(ports) do
-        mirrored[i] = { x = -t.x, y = t.y, exitX = -t.exitX, exitY = t.exitY }
+        mirrored[i] = { x = -t.x, y = t.y, exitX = -t.exitX, exitY = t.exitY, name = t.name, node = t.node }
     end
     return mirrored
 end
@@ -2210,7 +2258,7 @@ function _shapePoly.settleWiresOnPorts(canvas, e)
                 local other = _findAnchor(canvas, w[ends[3]])
                 if other then
                     local ox, oy = _terminals.wireEnd(canvas, other, w[ends[4]])
-                    w[ends[2]] = _terminals.nearest(canvas, e, ox, oy)
+                    w[ends[2]] = _terminals.nearest(canvas, e, ox, oy, true)
                 end
             end
         end
@@ -2248,13 +2296,15 @@ end
 
 -- Removes the port a tap at x,y lands on, keeping every other pipe on its own port;
 -- one that was on this port moves to the nearest left, or back to the tank's body
--- if there are none. False if the tap isn't near a port.
+-- if there are none. False if the tap isn't near a port, or it's one with a circuit of
+-- its own (a trim tab's, which goes with its option) or the last one beside that.
 function _shapePoly.removePortAt(canvas, e, x, y)
     local index = _terminals.nearest(canvas, e, x, y)
     if not index then return false end
     local px, py = _terminals.point(canvas, e, index)
     local slop = _shapePoly.PORT_TAP_SLOP_PX
     if (px - x) * (px - x) + (py - y) * (py - y) > slop * slop then return false end
+    if e.terminals[index].node or #e.terminals == 2 and e.terminals[3 - index].node then return false end
     _pushUndo(canvas)
     table.remove(e.terminals, index)
     if #e.terminals == 0 then e.terminals = nil end
@@ -2287,6 +2337,7 @@ function _shapePoly.movePortTo(canvas, e, index, x, y)
     -- A new table, so the cached wire routes see the change (_wirePlansChanged).
     local moved = {}
     for i, t in ipairs(e.terminals) do moved[i] = t end
+    port.name, port.node = old.name, old.node
     moved[index] = port
     e.terminals = moved
     _notifyChanged(canvas)
@@ -2947,11 +2998,11 @@ function gdsGui_schematic_addWire(canvasName, id, fromElementId, toElementId, de
     if fromA and toA then
         if not fromTerminal and fromA.terminals then
             local ox, oy = _terminals.wireEnd(canvas, toA, toTerminal)
-            fromTerminal = _terminals.nearest(canvas, fromA, ox, oy)
+            fromTerminal = _terminals.nearest(canvas, fromA, ox, oy, true)
         end
         if not toTerminal and toA.terminals then
             local ox, oy = _terminals.wireEnd(canvas, fromA, fromTerminal)
-            toTerminal = _terminals.nearest(canvas, toA, ox, oy)
+            toTerminal = _terminals.nearest(canvas, toA, ox, oy, true)
         end
     end
     table.insert(canvas.wires, {
@@ -3178,13 +3229,24 @@ end
 
 -- Makes an element's body sprite a lever on a pivot, tilting from -degrees to degrees as
 -- e.travel goes from 0 to 1, in place of the sprite itself. spec: { still =, gap =,
--- moving =, x =, y =, degrees =, rods =, rodW = }: the mount, the lever's dark outline
+-- moving =, x =, y =, degrees =, rods =, rodW =, mark = }: the mount, the lever's dark outline
 -- and the lever, upright, all tinted; its pivot; and { { side =, r = }, ... }, a rod from
 -- the box's left (-1) or right (1) edge to the lever's point r above the pivot (below
--- when negative). Sizes are fractions of the box.
+-- when negative), if any; and a sprite on the mount in its own colors, if any. Sizes are
+-- fractions of the box.
 _pipes.tilts = {}
 function gdsGui_schematic_setTiltingSprite(bodySpritePath, spec)
     _pipes.tilts[bodySpritePath] = spec
+end
+
+-- Makes an element's body sprite a pair of pedals hung from a bar: as e.travel goes from 0
+-- (left) to 1 (right), the pushed one shrinks away about its hinge and the other grows.
+-- spec: { bar =, gap =, arm =, plate =, x =, y =, depth = }: the bar; the left pedal's dark
+-- outline, arm and plate, mirrored for the right one; its hinge, as fractions of the box;
+-- and how much of its size it gains or loses.
+_pipes.pedals = {}
+function gdsGui_schematic_setPedalsSprite(bodySpritePath, spec)
+    _pipes.pedals[bodySpritePath] = spec
 end
 
 -- Makes an element's body sprite a control column: a shaft that slides up its base as
@@ -6471,6 +6533,8 @@ end
 -- In place of rows the app may return { nudge = press, canNudge = can }: four arrows then
 -- stand around the element until a tap anywhere else (see _nudge), each calling
 -- press(dx, dy), with -1, 0 or 1 for each way, y down, and dimmed while can(dx, dy) is false.
+-- nudgeWays (optional): _nudge.SIDEWAYS, for just the left and right ones. nudgeLock
+-- (optional): { isShut =, press = }, for a padlock to tap beside them.
 function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
@@ -6479,7 +6543,7 @@ function gdsGui_schematic_openElementControlRows(canvasName, elementId)
     local fn = _G[canvas.elementControlRows]
     local rows = fn and fn(canvasName, elementId)
     if rows and rows.nudge then
-        canvas.nudge = { element = el, press = rows.nudge, can = rows.canNudge }
+        canvas.nudge = { element = el, press = rows.nudge, can = rows.canNudge, ways = rows.nudgeWays, lock = rows.nudgeLock }
         _nudge.makeRoom(canvas)
         return
     end
@@ -7404,7 +7468,8 @@ function _pipes.drawTilt(tilt, e, ex, ey, ew, eh, r, g, b, a, isHalo)
     love.graphics.rotate(math.rad(e.rotation or 0))
     if not isHalo then
         part(tilt.still, 0.55, 0)
-        for _, rod in ipairs(tilt.rods) do
+        if tilt.mark then _drawElementSprite(tilt.mark, -ew / 2, -eh / 2, ew, eh, 1, 1, 1, a) end
+        for _, rod in ipairs(tilt.rods or {}) do
             local tipX, tipY = pivotX + math.sin(angle) * rod.r * ew, pivotY - math.cos(angle) * rod.r * eh
             local edgeX, w = rod.side * ew / 2, tilt.rodW * eh
             for _, layer in ipairs({ { w * 1.5, 0.3 }, { w, 1 } }) do
@@ -7415,6 +7480,27 @@ function _pipes.drawTilt(tilt, e, ex, ey, ew, eh, r, g, b, a, isHalo)
         part(tilt.gap, 0.2, angle)
     end
     part(tilt.moving, 1, angle)
+    love.graphics.pop()
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- A pair of pedals (see gdsGui_schematic_setPedalsSprite). isHalo: just their plates.
+function _pipes.drawPedals(pedals, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+    local push = 2 * _shapePoly.easedTravel(e, love.timer.getTime()) - 1 -- 1: the right one, all the way
+    love.graphics.push()
+    love.graphics.translate(ex + ew / 2, ey + eh / 2)
+    love.graphics.rotate(math.rad(e.rotation or 0))
+    if not isHalo then _drawElementSprite(pedals.bar, -ew / 2, -eh / 2, ew, eh, r * 0.55, g * 0.55, b * 0.55, a) end
+    for side = -1, 1, 2 do -- left, right
+        local size = 1 - side * push * pedals.depth
+        for _, layer in ipairs(isHalo and { { pedals.plate, 1 } } or { { pedals.gap, 0.2 }, { pedals.arm, 0.55 }, { pedals.plate, 1 } }) do
+            local image = _loadElementSprite(layer[1])
+            local iw, ih = image:getDimensions()
+            love.graphics.setColor(r * layer[2], g * layer[2], b * layer[2], a)
+            love.graphics.draw(image, side * (0.5 - pedals.x) * ew, (pedals.y - 0.5) * eh, 0,
+                -side * size * ew / iw, size * eh / ih, pedals.x * iw, pedals.y * ih)
+        end
+    end
     love.graphics.pop()
     love.graphics.setColor(1, 1, 1, 1)
 end
@@ -7452,6 +7538,10 @@ function _pipes.drawYoke(yoke, e, ex, ey, ew, eh, r, g, b, a, isHalo)
     if not isHalo then
         if pitch ~= 0 or roll ~= 0 then r, g, b = unpack(_shapePoly.TRAVEL_COLOR) end
         part(yoke.buttons, 1, true, angle)
+        if e.gustLocked then -- a padlock beside its base
+            love.graphics.setColor(_nudge.LOCK_COLOR[1], _nudge.LOCK_COLOR[2], _nudge.LOCK_COLOR[3], a)
+            _nudge.drawPadlock(ew * 0.36, eh * 0.28, eh * 0.3, true)
+        end
     end
     love.graphics.pop()
     love.graphics.setColor(1, 1, 1, 1)
@@ -7535,6 +7625,15 @@ function _pipes.drawSwing(swing, seconds, ew, eh, r, g, b, a)
     _pipes.swingQuad:setViewport(0, 0, (1 - left) * iw, ih, iw, ih)
     love.graphics.setColor(r, g, b, a)
     love.graphics.draw(rod, _pipes.swingQuad, (left - 0.5) * ew, (swing.y - swing.r * math.cos(angle) - 1) * eh, 0, ew / iw, eh / ih)
+end
+
+-- Where control c's sliding nut is, 0 to 1: where the app has it, else, while it's on, on its
+-- way up and down as drawSlide shows it. nil for one that's off, or has none.
+function gdsGui_schematic_slideTravel(c)
+    if c.slideTravel then return c.slideTravel end
+    local spec = c.detentIndex == c.numDetents - 1 and _pipes.rotors[c.spritePaths and c.spritePaths[c.numDetents] or ""]
+    if not spec or not spec.slide then return nil end
+    return 0.5 + 0.5 * math.sin((_pipes.rotorTime[c] or 0) * 2 * math.pi / spec.slide.seconds)
 end
 
 -- A setRotorSprite spec's slide, in a box centered on the origin. nutColor: { r, g, b }.
@@ -8039,8 +8138,10 @@ local function _drawElement(canvas, e, signature)
         local outline = isHalo and 0 or 1
         love.graphics.setColor(r, g, b, a)
         local slide, tilt = _pipes.slideOf(e), e.travel and _pipes.tilts[e.spritePath or ""]
-        local yoke = _pipes.yokes[e.spritePath or ""]
-        if yoke then
+        local yoke, pedals = _pipes.yokes[e.spritePath or ""], e.travel and _pipes.pedals[e.spritePath or ""]
+        if pedals then
+            _pipes.drawPedals(pedals, e, ex, ey, ew, eh, r, g, b, a, isHalo)
+        elseif yoke then
             _pipes.drawYoke(yoke, e, ex, ey, ew, eh, r, g, b, a, isHalo)
         elseif tilt then
             _pipes.drawTilt(tilt, e, ex, ey, ew, eh, r, g, b, a, isHalo)
@@ -8166,6 +8267,7 @@ local function _drawElement(canvas, e, signature)
     -- below the box as it actually sits rotated).
     local fex, fey, few, feh = _elementFootprintRect(canvas, e)
     if e.hingeSide then _shapePoly.drawTravel(canvas, e) end
+    if e.tabTravel then _shapePoly.drawTab(canvas, e) end
     _shapePoly.drawCenterText(canvas, e)
     _shapePoly.drawPorts(canvas, e, signature)
     -- Flagged by gdsGui_schematic_moved's "element"/"control" dragKind
@@ -11842,13 +11944,14 @@ end
 -- (set by the app) turns a cable's pull round between its two ports.
 _pipes.lineRuns = setmetatable({}, { __mode = "k" }) -- wire -> { target, speed, offset, time }; never saved
 function _pipes.markRuns(canvas)
-    local wiresAt, targets, isLive, flips = {}, {}, {}, {}
-    for _, e in ipairs(canvas.elements) do flips[e.id] = e.flipsPull end
+    local wiresAt, targets, isLive, flips, items = {}, {}, {}, {}, {}
+    for _, e in ipairs(canvas.elements) do flips[e.id], items[e.id] = e.flipsPull, e end
+    local function nodeAt(id, port) return items[id] and gdsGui_schematic_terminalNodeId(items[id], port) or id end
     for _, w in ipairs(canvas.wires) do
         local dir = w.pumpedDirection or w.feedDirection
         isLive[w] = dir ~= nil
         w.feedSide = dir or w.feedSide
-        for _, id in ipairs({ w.fromElementId, w.toElementId }) do
+        for _, id in ipairs({ nodeAt(w.fromElementId, w.fromTerminal), nodeAt(w.toElementId, w.toTerminal) }) do
             wiresAt[id] = wiresAt[id] or {}
             table.insert(wiresAt[id], w)
         end
@@ -11859,12 +11962,12 @@ function _pipes.markRuns(canvas)
             local id, arrivedPull, arrivedPort = unpack(table.remove(queue), 1, 3)
             for _, w in ipairs(wiresAt[id] or {}) do
                 local isForward = w.feedSide == "forward"
-                if w.feedSide and isLive[w] ~= isUnfed and id == (isForward and w.toElementId or w.fromElementId) then
+                if w.feedSide and isLive[w] ~= isUnfed and id == (isForward and nodeAt(w.toElementId, w.toTerminal) or nodeAt(w.fromElementId, w.fromTerminal)) then
                     local kind = _pipes.kindOf(canvas, w)
                     local port = isForward and w.toTerminal or not isForward and w.fromTerminal or nil
                     local wirePull = flips[id] and port ~= arrivedPort and -arrivedPull or arrivedPull
                     targets[w] = targets[w] or (isForward and 1 or -1) * ((isUnfed or kind and kind.isCable) and wirePull or 1)
-                    local upId = isForward and w.fromElementId or w.toElementId
+                    local upId = isForward and nodeAt(w.fromElementId, w.fromTerminal) or nodeAt(w.toElementId, w.toTerminal)
                     if not seen[upId] then
                         seen[upId] = true
                         table.insert(queue, { upId, wirePull, isForward and w.fromTerminal or not isForward and w.toTerminal or nil })
@@ -11883,6 +11986,10 @@ function _pipes.markRuns(canvas)
             pull = 1
         end
         if canvas.mode == "control" and pull ~= 0 then drawFrom(e.id, pull, pull < 0 and e.returnsUnfed == true) end
+        local tabAhead = canvas.mode == "control" and e.tabTravel and e.tabTravel - _shapePoly.easedTravel(e, now, true) or 0
+        for i, t in ipairs(math.abs(tabAhead) > 1e-6 and e.terminals or {}) do
+            if t.node then drawFrom(gdsGui_schematic_terminalNodeId(e, i), tabAhead > 0 and 1 or -1, false) end
+        end
     end
     for _, w in ipairs(canvas.wires) do
         local moving = canvas.mode == "control" and w.fluidMoving and (w.pumpedDirection or w.gravityDirection)
@@ -12902,7 +13009,8 @@ end
 
 -- The arrows around an element being nudged (canvas.nudge, control mode only, never saved;
 -- see gdsGui_schematic_openElementControlRows). They keep one size on screen at any zoom.
-_nudge = { WAYS = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }, SLOP = 1.15 }
+_nudge = { WAYS = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }, SIDEWAYS = { { 1, 0 }, { -1, 0 } }, SLOP = 1.15,
+    LOCK_WAY = { 1.6, 1.6 }, LOCK_COLOR = { 0.85, 0.20, 0.15 }, UNLOCKED_COLOR = { 0.13, 0.65, 0.29 } } -- far enough out to clear the arrows
 
 -- canvas.nudge, or nil, dropping it once its element is gone or the mode has changed.
 function _nudge.current(canvas)
@@ -12920,7 +13028,7 @@ end
 -- Pans just enough for all four arrows to fit in the canvas, as far as panning goes.
 function _nudge.makeRoom(canvas)
     local ex, ey, ew, eh = _elementFootprintRect(canvas, canvas.nudge.element)
-    local reach = _nudge.radius(canvas) * 2.4
+    local reach = _nudge.radius(canvas) * (canvas.nudge.lock and 3.2 or 2.4)
     local function shift(low, high, from, to)
         if high - low + 2 * reach > to - from then return 0 end
         return math.max(0, from - (low - reach)) - math.max(0, high + reach - to)
@@ -12940,13 +13048,35 @@ function _nudge.spot(canvas, nudge, way)
         math.max(canvas.y + radius, math.min(canvas.y + canvas.h - radius, y)), radius
 end
 
--- Presses the arrow at x, y, if there's one there. Returns whether there was.
+-- A padlock about a center, shut or with its shackle swung up, size tall. grow (optional):
+-- how much bigger all round, for an outline behind it.
+function _nudge.drawPadlock(cx, cy, size, isShut, grow)
+    grow = grow or 0
+    local bodyW, bodyH, bend = size * 0.72, size * 0.5, cy - size * (isShut and 0.16 or 0.30)
+    local r = size * 0.23
+    love.graphics.setLineWidth(size * 0.12 + 2 * grow)
+    love.graphics.arc("line", "open", cx, bend, r, math.pi, 2 * math.pi)
+    love.graphics.line(cx - r, bend, cx - r, cy + size * 0.05)
+    if isShut then love.graphics.line(cx + r, bend, cx + r, cy + size * 0.05)
+    elseif grow > 0 then love.graphics.line(cx + r, bend, cx + r, bend + grow) end -- around its loose end
+    love.graphics.rectangle("fill", cx - bodyW / 2 - grow, cy - grow, bodyW + 2 * grow, bodyH + 2 * grow, size * 0.08 + grow)
+    love.graphics.setLineWidth(1)
+end
+
+-- Presses the arrow or padlock at x, y, if there's one there. Returns whether there was.
 function _nudge.pressAt(canvas, x, y)
     local nudge = _nudge.current(canvas)
-    for _, way in ipairs(nudge and _nudge.WAYS or {}) do
+    for _, way in ipairs(nudge and (nudge.ways or _nudge.WAYS) or {}) do
         local cx, cy, radius = _nudge.spot(canvas, nudge, way)
         if (x - cx) ^ 2 + (y - cy) ^ 2 <= (radius * _nudge.SLOP) ^ 2 then
             if nudge.can(way[1], way[2]) then nudge.press(way[1], way[2]) end
+            return true
+        end
+    end
+    if nudge and nudge.lock then
+        local cx, cy, radius = _nudge.spot(canvas, nudge, _nudge.LOCK_WAY)
+        if (x - cx) ^ 2 + (y - cy) ^ 2 <= (radius * _nudge.SLOP) ^ 2 then
+            nudge.lock.press()
             return true
         end
     end
@@ -12955,7 +13085,7 @@ end
 
 function _nudge.draw(canvas)
     local nudge = _nudge.current(canvas)
-    for _, way in ipairs(nudge and _nudge.WAYS or {}) do
+    for _, way in ipairs(nudge and (nudge.ways or _nudge.WAYS) or {}) do
         local cx, cy, radius = _nudge.spot(canvas, nudge, way)
         local alpha = nudge.can(way[1], way[2]) and 1 or 0.3
         love.graphics.setColor(0.10, 0.45, 0.90, 0.9 * alpha)
@@ -12965,6 +13095,18 @@ function _nudge.draw(canvas)
         love.graphics.circle("line", cx, cy, radius)
         local dx, dy = way[1] * radius * 0.5, way[2] * radius * 0.5
         love.graphics.polygon("fill", cx + dx, cy + dy, cx - dx * 0.7 - dy, cy - dy * 0.7 + dx, cx - dx * 0.7 + dy, cy - dy * 0.7 - dx)
+    end
+    if nudge and nudge.lock then
+        local cx, cy, radius = _nudge.spot(canvas, nudge, _nudge.LOCK_WAY)
+        local isShut = nudge.lock.isShut()
+        local color, size = isShut and _nudge.LOCK_COLOR or _nudge.UNLOCKED_COLOR, radius * 1.9
+        love.graphics.setColor(1, 1, 1, 1)
+        _nudge.drawPadlock(cx, cy, size, isShut, 1.5)
+        love.graphics.setColor(color[1], color[2], color[3], 1)
+        _nudge.drawPadlock(cx, cy, size, isShut)
+        love.graphics.setColor(1, 1, 1, 1) -- its keyhole
+        love.graphics.circle("fill", cx, cy + size * 0.2, size * 0.07)
+        love.graphics.rectangle("fill", cx - size * 0.03, cy + size * 0.2, size * 0.06, size * 0.17)
     end
     love.graphics.setLineWidth(1)
     love.graphics.setColor(1, 1, 1, 1)

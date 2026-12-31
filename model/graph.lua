@@ -238,6 +238,25 @@ local function buildGraph(elements, controls, wires, componentTypes, positions)
         end
     end
     local polesByControl = {} -- controlId -> {terminalIndex -> pole}
+    -- An element's terminal with a `node` name (a control surface's trim tab) is a
+    -- circuit of its own: a sink that nothing on the element's other terminals reaches,
+    -- nor the other way round.
+    local ownNodes = {} -- elementId -> {terminalIndex -> node id}
+    for _, e in ipairs(elements or {}) do
+        for i, t in ipairs(nodes[e.id] and e.terminals or {}) do
+            if t.node then
+                local id = _poleNodeId(e.id, t.node)
+                nodes[id] = { id = id, role = "sink" }
+                ownNodes[e.id] = ownNodes[e.id] or {}
+                ownNodes[e.id][i] = id
+                if positions and positions[e.id] then positions[id] = positions[e.id] end
+            end
+        end
+    end
+    local function endNodeId(anchorId, terminalIndex)
+        local own = terminalIndex and ownNodes[anchorId] and ownNodes[anchorId][terminalIndex]
+        return own or _wireEndNodeId(anchorId, terminalIndex, polesByControl)
+    end
     for _, c in ipairs(controls or {}) do
         local role = componentTypes[c.id]
         if role then
@@ -285,8 +304,8 @@ local function buildGraph(elements, controls, wires, componentTypes, positions)
         end
     end
     for i, w in ipairs(powerWires) do
-        local fromId = _wireEndNodeId(w.fromElementId, w.fromTerminal, polesByControl)
-        local toId = _wireEndNodeId(w.toElementId, w.toTerminal, polesByControl)
+        local fromId = endNodeId(w.fromElementId, w.fromTerminal)
+        local toId = endNodeId(w.toElementId, w.toTerminal)
         wireEnds[w.id] = { fromId = fromId, toId = toId }
         graphWires[i] = {
             id = w.id, fromElementId = fromId, toElementId = toId,
