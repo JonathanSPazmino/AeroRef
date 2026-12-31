@@ -3362,6 +3362,18 @@ function _isSystemTypeEntitled(systemType)
     return appSettings.entitlements ~= nil and appSettings.entitlements[systemType] == true
 end
 
+-- A system the user built but no longer owns (refunded, or no longer shared with them) opens
+-- view only: its canvas can be seen, but not edited or operated, and what's saved is left as
+-- it is until it's bought again. One with nothing on it goes to the paywall instead.
+function _isViewOnlySystem(sys, aircraft)
+    if not sys or not sys.systemType or aircraft and aircraft.isDemo then return false end
+    return not _isSystemTypeEntitled(sys.systemType)
+end
+
+function _hasSystemContent(sys)
+    return #(sys.elements or {}) > 0 or #(sys.wires or {}) > 0 or #(sys.controls or {}) > 0
+end
+
 -- "Fire Protection" from "FIRE PROTECTION", for a friendlier default system name.
 local function _titleCase(s)
     local words = {}
@@ -4121,7 +4133,7 @@ end
 -- meant for whatever's drawn underneath it.
 function _syncSchematicDockScrollRect()
     local toggle, windowTop, windowH = _schematicDockWindow()
-    if not toggle or not _schematicDockOpen or gdsGui_page_currentName() ~= "SystemSchematic" then
+    if not toggle or not _schematicDockOpen or _dock.isViewOnly() or gdsGui_page_currentName() ~= "SystemSchematic" then
         gdsGui_button_setScrollDockRect("schematicToolDock", "SystemSchematic", nil, nil)
         return
     end
@@ -4162,7 +4174,7 @@ function drawSchematicDockBackground(pageName)
         _drawSchematicPaywallPreview()
         return
     end
-    if pageName ~= "SystemSchematic" or not _schematicDockOpen then return end
+    if pageName ~= "SystemSchematic" or not _schematicDockOpen or _dock.isViewOnly() then return end
     local toggle, windowTop, windowH = _schematicDockWindow()
     if not toggle then return end
     local pad = _SCHEMATIC_DOCK_PANEL_PAD
@@ -4580,7 +4592,7 @@ local function _systemGalleryItems(aircraft)
         -- for free, in CONTROL mode only (see _buildDemoAircraft).
         if not aircraft.isDemo and not _isSystemTypeEntitled(catalogEntry.system) then
             item.locked = true
-            item.lockedLabel = "PREMIUM"
+            item.lockedLabel = _hasSystemContent(item) and "VIEW ONLY" or "PREMIUM"
         elseif #item.elements > 0 or #item.wires > 0 or #(item.controls or {}) > 0 then
             -- An owned (entitled) system the user has actually started
             -- building gets a small green checkmark badge in its tile's top-
@@ -5532,7 +5544,7 @@ local function _captureCurrentSystemFromCanvas()
     if not schematicStore.currentSystemId then return end
     local sys = _findSystem(schematicStore.currentSystemId)
     local canvas = _findSchematicCanvas()
-    if not sys or not canvas then return end
+    if not sys or not canvas or canvas.viewOnly then return end
     sys.elements      = _deepCopyTable(canvas.elements)
     sys.wires         = _deepCopyTable(canvas.wires)
     sys.controls      = _deepCopyTable(canvas.controls)
@@ -8056,6 +8068,12 @@ function _dock.set(canvas, key, value)
 end
 
 -- Brings a system just loaded into the canvas up to date with the aircraft. The caller solves.
+-- The canvas is view only (see _isViewOnlySystem), and has no dock.
+function _dock.isViewOnly()
+    local canvas = _findSchematicCanvas()
+    return canvas ~= nil and canvas.viewOnly == true
+end
+
 function _dock.adopt(canvas, aircraft, sys)
     local flight = aircraft and aircraft.flight or {}
     canvas.enginesOff, canvas.airplaneAlt, canvas.nudge = flight.engines == "OFF" or nil, flight.altitude, nil
@@ -8140,8 +8158,16 @@ function _dock.update(dt)
     _surface.stepTabs(canvas)
     if hasSwitched then _applySolvedColorsToCurrentCombination() end
     if hasSwitched or isDone then _requestSchematicSave() end
-    _dock.order, _dock.fullOrder = { "schematicGearCtlBtn" }, { "schematicGearFullScreenBtn" }
-    local has = canvas.mode == "control" and _dock.scan(canvas, _currentMedium().name) or {}
+    local isViewOnly = canvas.viewOnly == true
+    gdsGui_button_setHidden("schematicDockToggle", isViewOnly)
+    if isViewOnly then
+        _dock.order, _dock.fullOrder = {}, {}
+        _schematicDockSetToolHidden("schematicGearCtlBtn", true)
+        gdsGui_button_setHidden("schematicGearFullScreenBtn", true)
+    else
+        _dock.order, _dock.fullOrder = { "schematicGearCtlBtn" }, { "schematicGearFullScreenBtn" }
+    end
+    local has = canvas.mode == "control" and not isViewOnly and _dock.scan(canvas, _currentMedium().name) or {}
     for _, tool in ipairs(_dock.TOOLS) do
         if has[tool.key] then
             table.insert(_dock.order, tool.button)
@@ -8378,6 +8404,9 @@ local function _openSystemIntoCanvas(systemId, mode)
     -- elements/wires/controls back in if "undo" were used right after this.
     gdsGui_schematic_clearUndo("mainCanvas")
     _clearMainCanvas()
+    local isViewOnly = _isViewOnlySystem(sys, _findCurrentAircraft())
+    gdsGui_schematic_setViewOnly("mainCanvas", isViewOnly)
+    if isViewOnly then mode = "control" end
     _applySchematicBackgrounds(_findCurrentAircraft(), sys)
     -- Every value handed to the library is deep-copied off of sys's own
     -- tables (see _deepCopyTable) so mainCanvas never ends up aliasing the
@@ -8472,7 +8501,8 @@ local function _openSystemIntoCanvas(systemId, mode)
     if canvas then
         _relays.syncGearControl(canvas)
         _relays.applyGlobalGear(canvas)
-        _dock.adopt(canvas, _findCurrentAircraft(), sys)
+        -- A view-only system's record stays as it is, so what it takes on is noted on a copy.
+        _dock.adopt(canvas, _findCurrentAircraft(), isViewOnly and { flightSeen = _deepCopyTable(sys.flightSeen) } or sys)
     end
     _applySolvedColorsToCurrentCombination()
     _recomputeDeducedGateStates()
@@ -8506,7 +8536,7 @@ local function _openSystemIntoCanvas(systemId, mode)
     -- vertically centered (see gdsGui_schematic_resetView) rather than the
     -- old mode-dependent zoom/top-aligned view.
     gdsGui_schematic_resetView("mainCanvas", 1.4)
-    appSettings.schematicEditMode = designing
+    if not isViewOnly then appSettings.schematicEditMode = designing end
     -- Changing mode fires _onSchematicModeChanged, which syncs every
     -- mode-dependent button/dock-tool — but it leaves _aiPanelOpen alone on
     -- a straight design->design or control->control (no actual mode
@@ -8518,7 +8548,7 @@ local function _openSystemIntoCanvas(systemId, mode)
     -- call site): sys.name's length varies per system, but the title box
     -- truncates with "…" on its own rather than needing a shrink-to-fit
     -- refit here, so a plain setText is all a system switch needs.
-    gdsGui_outputTxtBox_setText("schematic_pageTitle", sys.name)
+    gdsGui_outputTxtBox_setText("schematic_pageTitle", (isViewOnly and "VIEW ONLY: " or "") .. sys.name)
     _setSnapshotLabelText(gdsGui_schematic_countSnapshots("mainCanvas"))
     _saveSchematicStore()
 end
@@ -10067,6 +10097,12 @@ function schematicSystemGallerySelected(galleryName, systemId)
         return
     end
     if not isDemo and systemType and not _isSystemTypeEntitled(systemType) then
+        if sys and _hasSystemContent(sys) then
+            _manageMenuSystemId = systemId
+            gdsGui_schematicGallery_openMenu(galleryName, sys.name .. " (VIEW ONLY)",
+                {"VIEW SYSTEM", "UNLOCK SYSTEM", "CANCEL"}, "schematicSystemActionChosen", nil)
+            return
+        end
         _openSchematicPaywall(systemType, systemId)
         return
     end
@@ -10100,7 +10136,10 @@ end
 -- above) — a plain tap-release on that row is swallowed before onSelect
 -- ever fires. Safe to act immediately.
 function schematicSystemActionChosen(galleryName, index, optionText)
-    if optionText == "OPEN IN CONTROL MODE" then
+    if optionText == "UNLOCK SYSTEM" then
+        local sys = _findSystem(_manageMenuSystemId)
+        if sys then _openSchematicPaywall(sys.systemType, sys.id) end
+    elseif optionText == "OPEN IN CONTROL MODE" or optionText == "VIEW SYSTEM" then
         _openSystemIntoCanvas(_manageMenuSystemId, "control")
         _navSyncAll("SystemSchematic")
         gdsGui_page_switch("LoadingSchematic", 7, 3, false)
@@ -12625,7 +12664,7 @@ function love.update(dt)
     -- A bus tie's logic is mandatory: once nothing else is on screen, open
     -- its SET LOGIC grid if any combination is still unset.
     if _relays.checkLogic and schematicCanvas and not gdsGui_schematic_isMenuOpen("mainCanvas")
-       and not gdsGui_textPrompt_isOpen() then
+       and not schematicCanvas.viewOnly and not gdsGui_textPrompt_isOpen() then
         _relays.checkLogic = false
         local relay = _relays.relayMissingLogic(schematicCanvas)
         if relay then _relays.openLogicGrid(schematicCanvas, relay) end
@@ -13613,11 +13652,13 @@ function navGoToSystemSchematic()
         -- permissive treatment that function gives it too. The DEMO
         -- AIRCRAFT's own systems are never paywalled either way (same
         -- isDemo bypass as that function), so this check is skipped for them.
-        if not isDemoSystem and currentSystem.systemType and not _isSystemTypeEntitled(currentSystem.systemType) then
+        -- One with something built on it opens view only instead.
+        local isViewOnly = _isViewOnlySystem(currentSystem, aircraft)
+        if isViewOnly and not _hasSystemContent(currentSystem) then
             _openSchematicPaywall(currentSystem.systemType, schematicStore.currentSystemId)
             return
         end
-        if _canvasLoadedSystemId ~= schematicStore.currentSystemId then
+        if _canvasLoadedSystemId ~= schematicStore.currentSystemId or isViewOnly ~= _dock.isViewOnly() then
             -- A DEMO AIRCRAFT system always opens in CONTROL mode, regardless
             -- of appSettings.schematicEditMode (a global, persisted preference
             -- that could still read true from editing a different, real
@@ -13864,6 +13905,36 @@ function _grantEntitlement(systemType)
     appSettings.entitlements[systemType] = true
     _syncPaidLoadingScreenSkip()
     _saveAppSettings()
+    _syncViewOnly()
+end
+
+-- Everything the App Store says the user owns now, as product ids: each paid system is unlocked
+-- or locked to match, so one refunded on its own stays unlocked while the bundle still covers it.
+function _applyOwnedProducts(productIds)
+    local owned = {}
+    for _, productId in ipairs(productIds) do
+        local systemType = _iapSystemTypeForProductId(productId)
+        if systemType then owned[systemType] = true end
+    end
+    for _, systemType in ipairs(_paidSystemTypes()) do
+        appSettings.entitlements[systemType] = (owned.__BUNDLE__ or owned[systemType]) == true
+    end
+    if next(owned) then appSettings.schematicUnlocked = true end
+    _syncPaidLoadingScreenSkip()
+    _saveAppSettings()
+    _syncViewOnly()
+end
+
+-- Reopens the system on the canvas if whether it's view only has changed, saving it first
+-- if it was being edited.
+function _syncViewOnly()
+    local id = schematicStore and schematicStore.currentSystemId
+    local sys = id and _canvasLoadedSystemId == id and _findSystem(id)
+    if not sys then return end
+    local isViewOnly = _isViewOnlySystem(sys, _findCurrentAircraft())
+    if isViewOnly == _dock.isViewOnly() then return end
+    if isViewOnly then _saveCurrentSystem() end
+    _openSystemIntoCanvas(id, "control")
 end
 
 function unlockSystemTypeForTesting(systemType)
@@ -14160,6 +14231,67 @@ function schematicGalleryEntitlementGateTest()
     return oxygenNeverLocked, paidItemLocked, redirectedToPaywall, paywallTargetsTheRightSystem
 end
 
+-- A system no longer owned opens view only: no edit mode, dock or taps, and its record is
+-- left alone, even by a save; buying it again gives it all back. Then _applyOwnedProducts.
+function viewOnlySystemTest()
+    local paidType, otherType = _paidSystemTypes()[1], _paidSystemTypes()[2]
+    local realStore, priorLoaded, priorEntitlements = schematicStore, _canvasLoadedSystemId, appSettings.entitlements
+    local priorPageIndex, priorUnlocked = globApp.currentPageIndex, appSettings.schematicUnlocked
+    local realSave = _saveSchematicStore
+    _saveSchematicStore = function() end
+    local results = { pcall(function()
+        local sys = { id = "viewOnly1", name = "Mine", systemType = paidType, wires = {}, snapshots = {},
+            elements = { { id = "e1", shapeType = "rect", x = 0.4, y = 0.4, w = 0.2, h = 0.2, label = "BOX",
+                defaultColor = { 1, 1, 1, 1 } } },
+            controls = { { id = "c1", x = 0.2, y = 0.2, positions = { "OFF", "ON" }, detentIndex = 0, label = "SW" } } }
+        schematicStore = { aircraft = { { id = "ac1", name = "A", systems = { sys }, flight = { engines = "OFF" } } },
+            currentAircraftId = "ac1" }
+        appSettings.entitlements = { [paidType] = false }
+        _openSystemIntoCanvas("viewOnly1", "design")
+        local canvas = _findSchematicCanvas()
+        local opensToView = canvas.viewOnly == true and canvas.mode == "control" and #canvas.elements == 1
+        gdsGui_schematic_setMode("mainCanvas", "design")
+        local staysOutOfEdit = canvas.mode == "control"
+
+        for _, page in ipairs(pages) do
+            if page.name == canvas.page then globApp.currentPageIndex = page.index end
+        end
+        local ex = canvas.x + canvas.w / 2
+        local ey = canvas.y + canvas.h / 2
+        globApp.buttonPressConsumed = false
+        gdsGui_schematic_pressed("unitTestTouch", ex, ey)
+        local tapOnlyPans = canvas.dragKind == "pan"
+        gdsGui_schematic_released("unitTestTouch", ex, ey)
+        tapOnlyPans = tapOnlyPans and canvas.menu == nil and canvas.nudge == nil
+
+        canvas.elements[1].label = "CHANGED"
+        _saveCurrentSystem()
+        local recordUntouched = sys.elements[1].label == "BOX" and sys.flightSeen == nil
+
+        _applyOwnedProducts({ _IAP_BUNDLE_PRODUCT_ID })
+        local bundleUnlocks = not canvas.viewOnly and _isSystemTypeEntitled(paidType) and canvas.elements[1].label == "BOX"
+        canvas.elements[1].label = "EDITED"
+        _applyOwnedProducts({ _iapProductIdForSystemType(otherType) })
+        local refundKeepsWork = canvas.viewOnly == true and sys.elements[1].label == "EDITED"
+            and _isSystemTypeEntitled(otherType) and not _isSystemTypeEntitled(paidType)
+        return opensToView, staysOutOfEdit, tapOnlyPans, recordUntouched, bundleUnlocks, refundKeepsWork
+    end) }
+    _saveSchematicStore = realSave
+    schematicStore, appSettings.entitlements = realStore, priorEntitlements
+    appSettings.schematicUnlocked = priorUnlocked
+    globApp.currentPageIndex = priorPageIndex
+    _syncPaidLoadingScreenSkip()
+    _clearMainCanvas()
+    gdsGui_schematic_setViewOnly("mainCanvas", false)
+    if priorLoaded and _findSystem(priorLoaded) then
+        _openSystemIntoCanvas(priorLoaded, "control")
+    else
+        _canvasLoadedSystemId = priorLoaded
+    end
+    if not results[1] then return tostring(results[2]) end
+    return unpack(results, 2)
+end
+
 -- TODO.md §4 asked whether save/load round-trips cleanly for a schematic in
 -- each system "after a purchase lapses/returns". Tracing it: _isSystemTypeEntitled
 -- only ever READS appSettings.entitlements (a separate top-level save file
@@ -14386,6 +14518,8 @@ function _handleIAPTransaction(event)
             local landSystemId = _paywallTargetSystemId
             _landOnUnlockedSystem(landSystemType, landSystemId)
         end
+    elseif event.status == "entitlements" and event.productIds then
+        _applyOwnedProducts(event.productIds)
     elseif event.status == "failed" then
         gdsGui_choiceMenu_open("Purchase failed" .. (event.errorMessage and (": " .. event.errorMessage) or "."),
             {"OK"}, nil, nil)
@@ -14449,8 +14583,20 @@ function _demoEditBlockedChosen(optionText)
     end
 end
 
+function _viewOnlyChosen(optionText)
+    local sys = optionText == "UNLOCK SYSTEM" and _findSystem(schematicStore.currentSystemId)
+    if sys then _openSchematicPaywall(sys.systemType, sys.id) end
+end
+
 function schematicModeToggled(newState)
     local designing = (newState == globApp.BUTTON_STATES.PRESSED)
+    if _dock.isViewOnly() then
+        gdsGui_button_setState("schematicModeToggle", "released")
+        gdsGui_choiceMenu_open(
+            "This system is view only.\n\nYour work is saved. Unlock the system to edit it or use its controls.",
+            {"UNLOCK SYSTEM", "KEEP VIEWING"}, "_viewOnlyChosen", "_viewOnlyChosen")
+        return
+    end
     if designing then
         local aircraft = _findCurrentAircraft()
         if aircraft and aircraft.isDemo and not _devDemoEditUnlocked then
@@ -20937,6 +21083,11 @@ gdsGui_unitTests_registerSuite("app", function()
         ["funcName"]={"schematicGalleryEntitlementGateTest"},
         ["funcParameters"]={0},
         ["funcExpctOutput"]={true, true, true, true}}
+
+    gdsGui_dev_testExecute {["id"]="viewOnlySystem_showsWithoutEditsOrControls",
+        ["funcName"]={"viewOnlySystemTest"},
+        ["funcParameters"]={0},
+        ["funcExpctOutput"]={true, true, true, true, true, true}}
 
     gdsGui_dev_testExecute {["id"]="paywallPreview_resolvesMediumColorAndMotion",
         ["funcName"]={"paywallPreviewResolvesMediumTest"},

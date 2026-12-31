@@ -2761,9 +2761,22 @@ function gdsGui_schematic_setInputBlockRect(canvasName, rect, wheelCallbackFuncN
     end
 end
 
+-- View only: the canvas pans and zooms, but nothing on it can be tapped, and it stays in
+-- control mode.
+function gdsGui_schematic_setViewOnly(canvasName, isViewOnly)
+    local canvas = _findCanvas(canvasName)
+    if not canvas then return end
+    canvas.viewOnly = isViewOnly or nil
+    if isViewOnly then
+        canvas.nudge = nil
+        gdsGui_schematic_setMode(canvasName, "control")
+    end
+end
+
 function gdsGui_schematic_setMode(canvasName, mode)
     local canvas = _findCanvas(canvasName)
     if not canvas then return end
+    if canvas.viewOnly then mode = "control" end
     local modeChanged = canvas.mode ~= mode
     canvas.mode = mode
     -- pendingColor is a design-mode-only preview (see resolveColor) — left
@@ -13209,12 +13222,12 @@ function gdsGui_schematic_pressed(touchId, x, y)
             -- Anything without positions of its own (a plain element, a
             -- wire) has nothing to select here at all — same as tapping
             -- empty canvas space.
-            if _nudge.pressAt(canvas, x, y) then
+            if not canvas.viewOnly and _nudge.pressAt(canvas, x, y) then
                 canvas.focusTouchId = touchId
                 canvas.dragKind     = nil
                 goto continue
             end
-            local control = _hitControl(canvas, x, y)
+            local control = not canvas.viewOnly and _hitControl(canvas, x, y)
             if control then
                 canvas.focusTouchId  = touchId
                 canvas.dragStartX    = x
@@ -13230,7 +13243,7 @@ function gdsGui_schematic_pressed(touchId, x, y)
             -- "resolve what to do about it on release" deferral as a
             -- control's own tap just above; an element with nothing to
             -- show there just does nothing, same as today.
-            local elem = _hitElement(canvas, x, y)
+            local elem = not canvas.viewOnly and _hitElement(canvas, x, y)
             if elem then
                 canvas.focusTouchId  = touchId
                 canvas.dragStartX    = x

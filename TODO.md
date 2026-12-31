@@ -69,8 +69,12 @@ standalone purchase.
 - [x] Decide bundle pricing (all systems at a discount) vs. à la carte only — both: à la carte
       per-system purchase stays the default, and a 20%-off buy-all-systems bundle is now also
       offered from the paywall (see pricing decision above)
-- [ ] Handle "already have a schematic in a system you no longer own" (refund, family-sharing revoke) —
-      read-only fallback vs. hidden
+- [x] Handle "already have a schematic in a system you no longer own" (refund, family-sharing revoke): it opens
+      view only (`_isViewOnlySystem`), with no editing, controls or dock, and its saved work is left alone until
+      it's bought again. One with nothing on it goes to the paywall
+- [ ] Native half of the above: a StoreKit 2 bridge that sends `{status = "entitlements", productIds = {...}}`,
+      everything `Transaction.currentEntitlements` lists, at launch and on each `Transaction.updates`
+      (`_applyOwnedProducts` does the rest), in place of the restore at every launch. Until then nothing re-locks
 
 ## 2. Per-system "signature animation"
 The mechanical pieces exist (flow dashes, shimmer, leak spray/puffs, idle pulse). What's missing is a
